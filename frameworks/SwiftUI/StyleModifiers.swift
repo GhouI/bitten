@@ -286,6 +286,7 @@ internal final class _LayeredNode: _ViewNode {
     if behind { return children[0].hit(point) ?? children[1].hit(point) }
     return children[1].hit(point) ?? children[0].hit(point)
   }
+  override var pressOrder: [_ViewNode] { return behind ? children : children.reversed() }
 }
 
 extension View {

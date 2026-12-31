@@ -617,6 +617,16 @@ internal class _ViewNode {
   func collectHover(_ point: CGPoint, path: String, into: inout [(String, _HoverNode, CGPoint)]) {
     for (i, c) in children.enumerated() { c.collectHover(point, path: path + "/\(i)", into: &into) }
   }
+  /// The gestures around `point`, outermost first, each with what turns a
+  /// point of the host's space into one of its own (after enclosing
+  /// transforms). Those inside a control are left out: the press is its.
+  func collectGestures(_ point: CGPoint, map: @escaping (CGPoint) -> CGPoint, into: inout [(_GestureNode, (CGPoint) -> CGPoint)]) {
+    if self is _ButtonNode || self is _ControlNode { return }
+    let next = pressOrder.first { $0.hit(point) != nil } ?? pressOrder.first { $0.hitsContent(point) }
+    next?.collectGestures(point, map: map, into: &into)
+  }
+  /// The children in the order they take a press.
+  var pressOrder: [_ViewNode] { return children.reversed() }
   /// Whether something this subtree draws (or a content shape) is at
   /// `point`: gestures take clicks only there, as in SwiftUI.
   func hitsContent(_ point: CGPoint) -> Bool {

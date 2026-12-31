@@ -75,6 +75,10 @@ internal final class _TransformNode: _ViewNode {
     _bn_withoutCulling { children[0].draw(context) }
     CGContextRestoreGState(context)
   }
+  override func collectGestures(_ point: CGPoint, map: @escaping (CGPoint) -> CGPoint, into: inout [(_GestureNode, (CGPoint) -> CGPoint)]) {
+    guard let p = untransformed(point) else { return }
+    children[0].collectGestures(p, map: { [self] q in untransformed(map(q)) ?? q }, into: &into)
+  }
   override func hit(_ point: CGPoint) -> _ViewNode? {
     guard let p = untransformed(point) else { return nil }
     return children[0].hit(p)

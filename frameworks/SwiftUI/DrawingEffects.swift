@@ -19,6 +19,9 @@ internal final class _DrawEffectNode: _ViewNode {
   }
   override func hit(_ point: CGPoint) -> _ViewNode? { return hitTestable ? super.hit(point) : nil }
   override func hitsContent(_ point: CGPoint) -> Bool { return hitTestable && super.hitsContent(point) }
+  override func collectGestures(_ point: CGPoint, map: @escaping (CGPoint) -> CGPoint, into: inout [(_GestureNode, (CGPoint) -> CGPoint)]) {
+    if hitTestable { super.collectGestures(point, map: map, into: &into) }
+  }
   override func scroll(at point: CGPoint, dx: CGFloat, dy: CGFloat) -> Bool {
     return hitTestable && super.scroll(at: point, dx: dx, dy: dy)
   }

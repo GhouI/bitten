@@ -987,7 +987,11 @@ open class _HostingViewBase: NSView {
     return nil
   }
   var _pressPoint = CGPoint(x: 0, y: 0)
-  var _dragging = false
+  var _pressStart = CGPoint(x: 0, y: 0)
+  /// The gestures and the control the press may be for.
+  var _arbiter: _GestureArbiter?
+  /// A list's row being dragged to another place.
+  var _movedRow: _ListRowNode?
   /// Whether this press has been looked at for something to drag.
   var _dragTried = false
   let _drops = _DropState()
@@ -995,7 +999,6 @@ open class _HostingViewBase: NSView {
     _Click.modifiers = event.modifierFlags
     let p = convert(event.locationInWindow, from: nil)
     _pressPoint = p
-    _dragging = false
     _dragTried = false
     let root = _layout()
     _pressed = root.hit(p)
@@ -1003,24 +1006,26 @@ open class _HostingViewBase: NSView {
     if getenv("BITTEN_EVENT_DEBUG") != nil {
       _dbg("bitten: swiftui press at \(p) on \(_pressed.map { String(describing: type(of: $0)) } ?? "nothing")")
     }
-    _pressed?.press(at: p)
+    _press(event, at: p, control: _pressed)
   }
   override open func mouseDragged(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
-    if !_dragging && Swift.abs(p.x - _pressPoint.x) + Swift.abs(p.y - _pressPoint.y) < 3 { return }
-    if let pressed = _pressed, pressed.drag(from: _pressPoint, to: p, ended: false) {
-      _dragging = true
+    guard let arbiter = _arbiter else { return }
+    _send(event, .moved, p)
+    if arbiter.hasActive {
       _bn_repaintWhole()
-    } else if !_dragging && !_dragTried {
+    } else if !arbiter.followsDrags && !_dragTried && Swift.abs(p.x - _pressPoint.x) + Swift.abs(p.y - _pressPoint.y) >= 3 {
       // Nothing under the press follows the pointer itself: it may be draggable.
       _dragTried = true
       if _beginDrag(at: _pressPoint, event: event) {
-        _pressed?.released()
-        _pressed = nil
+        arbiter.cancel()
+        _arbiter = nil
       } else if let row = _movableRow(_layout(), at: _pressPoint) {
+        arbiter.cancel()
         row.isMoving = true
-        _pressed = row
-        _dragging = row.drag(from: _pressPoint, to: p, ended: false)
+        _movedRow = row
+        _arbiter = _GestureArbiter([], control: _ControlRecognizer(row, self))
+        _send(event, .moved, p)
         _bn_repaintWhole()
       }
     }
@@ -1034,26 +1039,24 @@ open class _HostingViewBase: NSView {
     let p = convert(event.locationInWindow, from: nil)
     _Click.modifiers = event.modifierFlags
     _Click.count = event.clickCount
-    if let pressed = _pressed {
-      if _dragging {
-        _ = pressed.drag(from: _pressPoint, to: p, ended: true)
-        (pressed as? _ListRowNode)?.isMoving = false
-        _bn_repaintWhole()
-      } else {
-        // The tree may have been rebuilt since the press: the same control
-        // is the node at the same place in the new tree.
-        let root = _layout()
-        if let hit = root.hit(p), hit === pressed || (_pressedPath != nil && _path(of: hit, in: root) == _pressedPath) {
-          hit.press(at: p)
-          hit.tap()
-          hit.released()
-        }
-      }
-    }
-    _pressed?.released()
+    let wasActive = _arbiter?.hasActive == true
+    _send(event, .up, p)
+    _movedRow?.isMoving = false
+    _movedRow = nil
+    if wasActive { _bn_repaintWhole() }
     _pressed = nil
     _pressedPath = nil
-    _dragging = false
+  }
+  /// A click on the control the press began on, unless it ended elsewhere.
+  func _tap(_ pressed: _ViewNode, at p: CGPoint) {
+    // The tree may have been rebuilt since the press: the same control
+    // is the node at the same place in the new tree.
+    let root = _layout()
+    if let hit = root.hit(p), hit === pressed || (_pressedPath != nil && _path(of: hit, in: root) == _pressedPath) {
+      hit.press(at: p)
+      hit.tap()
+      hit.released()
+    }
   }
   // MARK: drops (DragDrop.swift)
   override open func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { return _dropMoved(sender) }

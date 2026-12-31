@@ -386,7 +386,7 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
 @property (readonly) unsigned short keyCode;
 @property (readonly) CGFloat scrollingDeltaX;
 @property (readonly) CGFloat scrollingDeltaY;
-+ (NSPoint)mouseLocation;
+@property (class, readonly) NSPoint mouseLocation;
 + (NSEventModifierFlags)modifierFlags;
 + (nullable NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location
                            modifierFlags:(NSEventModifierFlags)flags timestamp:(NSTimeInterval)time
@@ -3021,6 +3021,7 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 + (void)trackEventsMatchingMask:(NSEventMask)mask timeout:(NSTimeInterval)timeout mode:(NSRunLoopMode)mode
                         handler:(void (^)(NSEvent *_Nullable event, BOOL *stop))trackingHandler;
 @property (class, readonly) NSUInteger pressedMouseButtons;
+@property (class, readonly) NSTimeInterval doubleClickInterval, keyRepeatDelay, keyRepeatInterval;
 @end
 
 @interface NSDockTile : NSObject
