@@ -120,11 +120,15 @@ public struct Button<Label: View>: View {
         let body = custom.make({ _makeNode(label, inputs: $0.named("label")) }, b.role,
                                { MainActor.assumeIsolated { action() } }, inner)
         if custom.primitive { return _ViewOutputs(body) }
-        return _ViewOutputs(_ButtonNode(label: body, action: b.action, style: .plain, environment: inputs.environment))
+        let node = _ButtonNode(label: body, action: b.action, style: .plain, environment: inputs.environment)
+        node.role = b.role
+        return _ViewOutputs(node)
       }
       let labelNode = _makeNode(b.label, inputs: inputs.named("label"))
       let style = inputs.environment._buttonStyle
-      return _ViewOutputs(_ButtonNode(label: labelNode, action: b.action, style: style, environment: inputs.environment))
+      let node = _ButtonNode(label: labelNode, action: b.action, style: style, environment: inputs.environment)
+      node.role = b.role
+      return _ViewOutputs(node)
     }
   }
 }
@@ -234,6 +238,7 @@ extension EnvironmentValues {
 
 internal final class _ButtonNode: _ViewNode {
   let action: () -> Void
+  var role: ButtonRole?
   /// A Menu's items: in a menu built from views, it is a submenu.
   var menuEntries: [_MenuItemEntry]? = nil
   /// The label's text, for menus.

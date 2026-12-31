@@ -34,11 +34,11 @@ private func _makeSplit<V: View>(_ content: V, axis: Axis, inputs: _ViewInputs) 
 }
 
 /// The panes' lengths as the user left them; none until a divider is dragged.
-private final class _SplitSizes: _PrunableState {
+internal final class _SplitSizes: _PrunableState {
   var lengths: [CGFloat] = []
 }
 
-private final class _SplitNode: _ViewNode {
+internal final class _SplitNode: _ViewNode {
   let axis: Axis
   let sizes: _SplitSizes
   var changed: () -> Void = {}
@@ -140,17 +140,23 @@ private final class _SplitNode: _ViewNode {
   override func drag(from start: CGPoint, to point: CGPoint, ended: Bool) -> Bool {
     guard let (i, before) = dragged else { return false }
     let c = cross(frame.size)
-    // The two panes beside the divider share what they had.
-    let both = before[i] + before[i + 1]
-    func range(_ n: Int) -> (CGFloat, CGFloat) {
-      return (main(children[n].measure(offer(0, c))), main(children[n].measure(offer(1e6, c))))
-    }
-    let (least, most) = range(i), (otherLeast, otherMost) = range(i + 1)
-    let low = max(least, both - otherMost), high = min(most, both - otherLeast)
-    guard low <= high else { return true }
+    // What the panes on one side gain those on the other lose, the ones
+    // nearest the divider first, each within what it accepts.
+    let least = children.map { main($0.measure(offer(0, c))) }
+    let most = children.map { main($0.measure(offer(1e6, c))) }
+    let wanted = along(point) - along(start)
+    func room(_ n: Int, _ grows: Bool) -> CGFloat { return max(0, grows ? most[n] - before[n] : before[n] - least[n]) }
+    let left = Array((0...i).reversed()), right = Array((i + 1)..<before.count)
     var now = before
-    now[i] = min(max(before[i] + along(point) - along(start), low), high)
-    now[i + 1] = both - now[i]
+    let moved = min(Swift.abs(wanted), left.reduce(0) { $0 + room($1, wanted > 0) }, right.reduce(0) { $0 + room($1, wanted < 0) })
+    for (panes, grows) in [(left, wanted > 0), (right, wanted < 0)] {
+      var rest = moved
+      for n in panes {
+        let d = min(rest, room(n, grows))
+        now[n] += grows ? d : -d
+        rest -= d
+      }
+    }
     sizes.lengths = now
     place(in: frame)
     if ended { dragged = nil }

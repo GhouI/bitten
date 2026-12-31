@@ -606,7 +606,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters geometry listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
-                  regressions scenes scrollbars storekit swiftui swiftuigaps swiftuimore swiftuireg uttype \
+                  regressions scenes scrollbars storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour conc3behaviour fnd2behaviour langbehaviour std2behaviour std3behaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
@@ -640,6 +640,7 @@ SWLIB_LIBS_swiftuigaps := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_scenes := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_swiftuiactions = $(SWLIB_SWIFTUI) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)

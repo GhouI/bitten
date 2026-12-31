@@ -227,6 +227,9 @@ static const char table_remote_drag_mask;
 
 /* ---- moving and dropping ---- */
 
+@implementation NSView (NSDraggingDestination)
+@end
+
 static BOOL accepts(NSArray<NSPasteboardType> *registered, NSPasteboard *pb) {
     if (!registered.count) return NO;
     for (NSPasteboardItem *i in pb.pasteboardItems)
@@ -314,3 +317,32 @@ BOOL bn_dragging_route(NSWindow *w, NSEvent *e) {
     }
     return YES;
 }
+
+/* ---- images and styled text in item providers ---- */
+
+@implementation NSImage (NSItemProvider)
++ (NSArray<NSString *> *)writableTypeIdentifiersForItemProvider { return @[ @"public.tiff" ]; }
++ (NSArray<NSString *> *)readableTypeIdentifiersForItemProvider { return self.imageTypes; }
+- (NSProgress *)loadDataWithTypeIdentifier:(NSString *)type forItemProviderCompletionHandler:(void (^)(NSData *, NSError *))done {
+    done(self.TIFFRepresentation, nil);
+    return nil;
+}
++ (instancetype)objectWithItemProviderData:(NSData *)data typeIdentifier:(NSString *)type error:(NSError **)error {
+    NSImage *image = [[self alloc] initWithData:data];
+    if (!image && error) *error = [NSError errorWithDomain:NSItemProviderErrorDomain code:NSItemProviderUnavailableCoercionError userInfo:nil];
+    return image;
+}
+@end
+
+/* (Its text: rich text formats are neither written nor read here.) */
+@implementation NSAttributedString (NSItemProvider)
++ (NSArray<NSString *> *)writableTypeIdentifiersForItemProvider { return @[ @"public.utf8-plain-text" ]; }
++ (NSArray<NSString *> *)readableTypeIdentifiersForItemProvider { return NSString.readableTypeIdentifiersForItemProvider; }
+- (NSProgress *)loadDataWithTypeIdentifier:(NSString *)type forItemProviderCompletionHandler:(void (^)(NSData *, NSError *))done {
+    return [self.string loadDataWithTypeIdentifier:type forItemProviderCompletionHandler:done];
+}
++ (instancetype)objectWithItemProviderData:(NSData *)data typeIdentifier:(NSString *)type error:(NSError **)error {
+    NSString *text = [NSString objectWithItemProviderData:data typeIdentifier:type error:error];
+    return text ? [[self alloc] initWithString:text] : nil;
+}
+@end

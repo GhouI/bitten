@@ -309,7 +309,11 @@ final class _SceneEntry {
     self.title = title
     self.config = config
     valueType = presents.map { ObjectIdentifier($0) }
-    make = { NSHostingView(rootView: content()) }
+    make = {
+      let view = NSHostingView(rootView: content())
+      view._bridging = .all
+      return view
+    }
     update = { ($0 as? NSHostingView<V>)?.rootView = content() }
   }
   var isWindow: Bool { return kind == .group || kind == .window }
@@ -531,6 +535,25 @@ func _shortcutButton(_ node: _ViewNode, _ event: NSEvent) -> _ButtonNode? {
   return nil
 }
 
+/// The button of the alert in front that Escape (the one that cancels) or
+/// Return (the first that neither cancels nor destroys) presses.
+func _dialogButton(_ root: _ViewNode, _ event: NSEvent) -> _ButtonNode? {
+  var buttons: [_ButtonNode] = []
+  func collect(_ n: _ViewNode) {
+    if let b = n as? _ButtonNode, b.environment.isEnabled, b.environment._afterButtonTap != nil { buttons.append(b) }
+    for c in n.children { collect(c) }
+  }
+  if _matches(.cancelAction, event) {
+    collect(root)
+    return buttons.last { $0.role == .cancel }
+  }
+  if _matches(.defaultAction, event) {
+    collect(root)
+    return buttons.first { $0.role == nil }
+  }
+  return nil
+}
+
 /// What every NSHostingView does, whatever its root view's type.
 @MainActor @preconcurrency
 open class _HostingViewBase: NSView {
@@ -589,8 +612,8 @@ open class _HostingViewBase: NSView {
   /// A button's `keyboardShortcut` (⌘-keys, Return for `.defaultAction`,
   /// Escape for `.cancelAction`) performs it, as SwiftUI does.
   override open func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if let root = _root, let button = _shortcutButton(root, event) {
-      button.action()
+    if let root = _root, let button = _shortcutButton(root, event) ?? _dialogButton(root, event) {
+      button.tap()
       return true
     }
     return super.performKeyEquivalent(with: event)
@@ -808,6 +831,10 @@ open class _HostingViewBase: NSView {
     _placedIn = bounds.size
     if _debugTree { _dbg("bitten: swiftui tree in \(bounds.size) host \(UInt(bitPattern: ObjectIdentifier(self).hashValue)) hidden \(isHiddenOrHasHiddenAncestor) window \(window != nil)"); r._dumpTree() }
     _orderPlatformViews(r)
+    if building {
+      _registerDrops(r)
+      _bridgeTitles(r)
+    }
     return r
   }
 
@@ -944,10 +971,14 @@ open class _HostingViewBase: NSView {
   }
   var _pressPoint = CGPoint(x: 0, y: 0)
   var _dragging = false
+  /// Whether this press has been looked at for something to drag.
+  var _dragTried = false
+  let _drops = _DropState()
   override open func mouseDown(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
     _pressPoint = p
     _dragging = false
+    _dragTried = false
     let root = _layout()
     _pressed = root.hit(p)
     _pressedPath = _pressed.flatMap { _path(of: $0, in: root) }
@@ -958,11 +989,14 @@ open class _HostingViewBase: NSView {
   }
   override open func mouseDragged(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
-    guard let pressed = _pressed else { return }
     if !_dragging && Swift.abs(p.x - _pressPoint.x) + Swift.abs(p.y - _pressPoint.y) < 3 { return }
-    if pressed.drag(from: _pressPoint, to: p, ended: false) {
+    if let pressed = _pressed, pressed.drag(from: _pressPoint, to: p, ended: false) {
       _dragging = true
       _bn_repaintWhole()
+    } else if !_dragging && !_dragTried {
+      // Nothing under the press follows the pointer itself: it may be draggable.
+      _dragTried = true
+      if _beginDrag(at: _pressPoint, event: event) { _pressed = nil }
     }
   }
   override open func mouseUp(with event: NSEvent) {
@@ -984,6 +1018,12 @@ open class _HostingViewBase: NSView {
     _pressedPath = nil
     _dragging = false
   }
+  // MARK: drops (DragDrop.swift)
+  override open func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { return _dropMoved(sender) }
+  override open func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { return _dropMoved(sender) }
+  override open func draggingExited(_ sender: NSDraggingInfo?) { _dropLeft() }
+  override open func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { return _drops.over != nil }
+  override open func performDragOperation(_ sender: NSDraggingInfo) -> Bool { return _dropDone(sender) }
   override open func scrollWheel(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
     if _layout().scroll(at: p, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY) { _bn_scrolled() }
@@ -992,6 +1032,22 @@ open class _HostingViewBase: NSView {
   func _bn_scrolled() {
     _placedIn = CGSize(width: -1, height: -1)
     _bn_repaintWhole()
+  }
+  /// Which of its content's titles and toolbars the window shows.
+  var _bridging: NSHostingSceneBridgingOptions = []
+  /// The window's title before the content gave it one.
+  var _ownTitle: String?
+  var _bridgedSubtitle = false
+  override open func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let r = _root { _bridgeTitles(r) }
+  }
+  /// The View menu's and programs' action for a split view's sidebar; not
+  /// this view's when it has none.
+  @objc func toggleSidebar(_ sender: Any?) { _sidebar(_layout())?.toggle() }
+  override open func responds(to selector: Selector!) -> Bool {
+    if selector == NSSelectorFromString("toggleSidebar:") { return _root.flatMap { _sidebar($0) } != nil }
+    return super.responds(to: selector)
   }
   override open var acceptsFirstResponder: Bool { return true }
   override open func keyDown(with event: NSEvent) {
@@ -1069,6 +1125,14 @@ open class NSHostingView<Content: View>: _HostingViewBase {
   /// Which content sizes become the view's intrinsic size and constraints.
   public var sizingOptions: NSHostingSizingOptions = .standardBounds
   public var safeAreaRegions: SafeAreaRegions = .all
+  /// (`.toolbars` has no effect: toolbars are drawn over the content.)
+  open var sceneBridgingOptions: NSHostingSceneBridgingOptions {
+    get { return _bridging }
+    set {
+      _bridging = newValue
+      if let r = _root { _bridgeTitles(r) }
+    }
+  }
   public required init(rootView: Content) {
     self.rootView = rootView
     super.init(frame: NSMakeRect(0, 0, 100, 100))
@@ -1102,6 +1166,7 @@ open class NSHostingController<Content: View>: NSViewController {
     let v = NSHostingView(rootView: rootView)
     v.sizingOptions = sizingOptions
     v.safeAreaRegions = safeAreaRegions
+    v.sceneBridgingOptions = sceneBridgingOptions
     view = v
   }
   public var sizingOptions: NSHostingSizingOptions = .standardBounds {
@@ -1109,6 +1174,9 @@ open class NSHostingController<Content: View>: NSViewController {
   }
   public var safeAreaRegions: SafeAreaRegions = .all {
     didSet { (viewIfLoaded as? NSHostingView<Content>)?.safeAreaRegions = safeAreaRegions }
+  }
+  open var sceneBridgingOptions: NSHostingSceneBridgingOptions = [] {
+    didSet { (viewIfLoaded as? NSHostingView<Content>)?.sceneBridgingOptions = sceneBridgingOptions }
   }
   /// The size the content wants within `size`.
   public func sizeThatFits(in size: CGSize) -> CGSize {

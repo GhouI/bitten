@@ -178,7 +178,7 @@ extern NSString *const NSUserActivityDocumentURLKey;
 @end
 @class NSPasteboard, NSPasteboardItem;
 @protocol NSPasteboardItemDataProvider <NSObject>
-- (void)pasteboard:(nullable NSPasteboard *)pasteboard item:(NSPasteboardItem *)item provideDataForType:(NSString *)type;
+- (void)pasteboard:(nullable NSPasteboard *)pasteboard item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type;
 @optional
 - (void)pasteboardFinishedWithDataProvider:(NSPasteboard *)pasteboard;
 @end
@@ -306,7 +306,7 @@ APPKIT_EXTERN NSAppearanceName const NSAppearanceNameVibrantDark, NSAppearanceNa
 - (void)activate;
 - (nullable NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(nullable NSDate *)expiration
                             inMode:(NSRunLoopMode)mode dequeue:(BOOL)deqFlag;
-- (void)sendEvent:(NSEvent *)event;
+- (void)sendEvent:(NSEvent *)event NS_SWIFT_NAME(sendEvent(_:));
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
@@ -773,7 +773,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (readonly, weak) NSResponder *firstResponder;
 - (BOOL)makeFirstResponder:(nullable NSResponder *)responder;
 - (void)endEditingFor:(nullable id)object;
-- (void)sendEvent:(NSEvent *)event;
+- (void)sendEvent:(NSEvent *)event NS_SWIFT_NAME(sendEvent(_:));
 - (void)performClose:(nullable id)sender;
 @end
 @interface NSResponder (BittenEvents)
@@ -1728,7 +1728,7 @@ enum {
 @property (nullable, strong) id compositingFilter;
 @property (copy) NSArray *contentFilters;
 @property (copy) NSArray *backgroundFilters;
-- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
+- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes NS_SWIFT_NAME(registerForDraggedTypes(_:));
 - (void)unregisterDraggedTypes;
 @property (readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 @property (nullable, readonly) NSScrollView *enclosingScrollView;

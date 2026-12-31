@@ -13,7 +13,8 @@ internal struct _PresentationModifier<Presented: View>: ViewModifier {
   var presented: () -> Presented
   var onDismiss: (() -> Void)?
   var style: Style
-  enum Style { case alert, sheet, popover }
+  /// A dialog is an alert that can always be cancelled.
+  enum Style { case alert, dialog, sheet, popover }
   typealias Body = Never
   func body(content: Content) -> Never { fatalError("no body") }
   static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
@@ -45,7 +46,8 @@ internal struct _PresentationModifier<Presented: View>: ViewModifier {
     }
     var inner = inputs.named("presented")
     inner.environment[_DismissKey.self] = DismissAction(action: dismiss)
-    if m.style == .alert { inner.environment._afterButtonTap = dismiss }
+    let asks = m.style == .alert || m.style == .dialog
+    if asks { inner.environment._afterButtonTap = dismiss }
     var children: [_ViewNode] = []
     if let t = m.title {
       var bold = inner
@@ -54,7 +56,21 @@ internal struct _PresentationModifier<Presented: View>: ViewModifier {
                                 environment: bold.environment))
     }
     children += _makeNodes(m.presented(), inputs: inner)
-    let stack = _StackNode(axis: m.style == .alert ? .vertical : .vertical, alignment: .center, spacing: 10,
+    if asks {
+      // An alert without buttons has OK, a dialog without a cancelling one Cancel.
+      var buttons: [_ButtonNode] = []
+      func collect(_ n: _ViewNode) {
+        if let b = n as? _ButtonNode { buttons.append(b) }
+        for c in n.children { collect(c) }
+      }
+      for c in children { collect(c) }
+      if m.style == .dialog && !buttons.contains(where: { $0.role == .cancel }) {
+        children.append(_makeNode(Button("Cancel", role: .cancel) {}, inputs: inner.named("cancel")))
+      } else if buttons.isEmpty {
+        children.append(_makeNode(Button("OK") {}, inputs: inner.named("ok")))
+      }
+    }
+    let stack = _StackNode(axis: .vertical, alignment: .center, spacing: 10,
                            environment: inner.environment, children: children)
     let box = _PaddingNode(insets: EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20),
                            environment: inner.environment, children: [stack])
@@ -124,27 +140,27 @@ extension View {
                                           @ViewBuilder actions: () -> A) -> some View {
     let a = actions()
     return modifier(_PresentationModifier(isPresented: isPresented, title: Text(titleKey)._string, presented: { a },
-                                          onDismiss: nil, style: .alert))
+                                          onDismiss: nil, style: .dialog))
   }
   public func confirmationDialog<A: View>(_ title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic,
                                           @ViewBuilder actions: () -> A) -> some View {
     let a = actions()
     return modifier(_PresentationModifier(isPresented: isPresented, title: title._string, presented: { a },
-                                          onDismiss: nil, style: .alert))
+                                          onDismiss: nil, style: .dialog))
   }
   public func confirmationDialog<S: StringProtocol, A: View>(_ title: S, isPresented: Binding<Bool>,
                                                              titleVisibility: Visibility = .automatic,
                                                              @ViewBuilder actions: () -> A) -> some View {
     let a = actions()
     return modifier(_PresentationModifier(isPresented: isPresented, title: String(title), presented: { a },
-                                          onDismiss: nil, style: .alert))
+                                          onDismiss: nil, style: .dialog))
   }
   public func confirmationDialog<A: View, M: View>(_ title: Text, isPresented: Binding<Bool>,
                                                    titleVisibility: Visibility = .automatic, @ViewBuilder actions: () -> A,
                                                    @ViewBuilder message: () -> M) -> some View {
     let a = actions(), m = message()
     return modifier(_PresentationModifier(isPresented: isPresented, title: title._string,
-                                          presented: { VStack(spacing: 10) { m; a } }, onDismiss: nil, style: .alert))
+                                          presented: { VStack(spacing: 10) { m; a } }, onDismiss: nil, style: .dialog))
   }
   public func confirmationDialog<S: StringProtocol, A: View, M: View>(_ title: S, isPresented: Binding<Bool>,
                                                                       titleVisibility: Visibility = .automatic,
@@ -152,14 +168,14 @@ extension View {
                                                                       @ViewBuilder message: () -> M) -> some View {
     let a = actions(), m = message()
     return modifier(_PresentationModifier(isPresented: isPresented, title: String(title),
-                                          presented: { VStack(spacing: 10) { m; a } }, onDismiss: nil, style: .alert))
+                                          presented: { VStack(spacing: 10) { m; a } }, onDismiss: nil, style: .dialog))
   }
   public func confirmationDialog<A: View, M: View>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>,
                                                    titleVisibility: Visibility = .automatic, @ViewBuilder actions: () -> A,
                                                    @ViewBuilder message: () -> M) -> some View {
     let a = actions(), m = message()
     return modifier(_PresentationModifier(isPresented: isPresented, title: Text(titleKey)._string,
-                                          presented: { VStack(spacing: 10) { m; a } }, onDismiss: nil, style: .alert))
+                                          presented: { VStack(spacing: 10) { m; a } }, onDismiss: nil, style: .dialog))
   }
   public func sheet<C: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
                              @ViewBuilder content: @escaping () -> C) -> some View {
@@ -185,52 +201,12 @@ extension View {
   public func inspectorColumnWidth(min: CGFloat? = nil, ideal: CGFloat, max: CGFloat? = nil) -> some View { return self }
   public func interactiveDismissDisabled(_ isDisabled: Bool = true) -> some View { return self }
   public func presentationSizing<S: PresentationSizing>(_ sizing: S) -> some View { return self }
-  public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType],
-                           onCompletion: @escaping (Result<URL, Error>) -> Void) -> some View {
-    return modifier(_FileImporterModifier(isPresented: isPresented, multiple: false) { urls in
-      if let u = urls.first { onCompletion(.success(u)) }
-    })
-  }
-  public func fileImporter(isPresented: Binding<Bool>, allowedContentTypes: [UTType], allowsMultipleSelection: Bool,
-                           onCompletion: @escaping (Result<[URL], Error>) -> Void) -> some View {
-    return modifier(_FileImporterModifier(isPresented: isPresented, multiple: allowsMultipleSelection) { urls in
-      onCompletion(.success(urls))
-    })
-  }
   public func fileDialogBrowserOptions(_ options: FileDialogBrowserOptions) -> some View { return self }
   public func fileDialogDefaultDirectory(_ defaultDirectory: URL?) -> some View { return self }
 }
 
-/// File importers: there is no file panel in the container; $BITTEN_PICK
-/// (newline-separated paths) stands in for the user's choice, else the
-/// import is cancelled.
-internal struct _FileImporterModifier: ViewModifier {
-  var isPresented: Binding<Bool>
-  var multiple: Bool
-  var completion: ([URL]) -> Void
-  typealias Body = Never
-  func body(content: Content) -> Never { fatalError("no body") }
-  static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
-                        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-    let m = modifier.value
-    // Once per presentation: rebuilds before the panel's answer comes (the
-    // binding is still true) don't present it again.
-    let box = inputs.base.context.store(inputs.base.path + "#importer") { _ImporterBox() }
-    if m.isPresented.wrappedValue && !box.presenting {
-      box.presenting = true
-      DispatchQueue.main.async { [weak box] in
-        m.isPresented.wrappedValue = false
-        box?.presenting = false
-        let picked = (ProcessInfo.processInfo.environment["BITTEN_PICK"] ?? "").split(separator: "\n")
-          .map { URL(fileURLWithPath: String($0)) }
-        if !picked.isEmpty { m.completion(m.multiple ? picked : [picked[0]]) }
-      }
-    }
-    return body(_Graph(), inputs)
-  }
-}
-/// Whether a file importer's panel is up.
-final class _ImporterBox: _PrunableState {
+/// Whether a file panel is up.
+final class _PanelBox: _PrunableState {
   var presenting = false
 }
 
