@@ -14,6 +14,11 @@ func _ck_hash_update(_ alg: Int32, _ ctx: UnsafeMutableRawPointer, _ data: Unsaf
 func _ck_hash_final(_ alg: Int32, _ ctx: UnsafeMutableRawPointer, _ out: UnsafeMutableRawPointer) -> Int32
 @_silgen_name("bitten_ck_gcm")
 func _ck_gcm(_ op: Int32, _ argv: UnsafePointer<Int>) -> Int32
+@_silgen_name("bitten_ck_chachapoly")
+func _ck_chachapoly(_ op: Int32, _ argv: UnsafePointer<Int>) -> Int32
+@_silgen_name("bitten_ck_keywrap")
+func _ck_keywrap(_ op: Int32, _ kek: UnsafePointer<UInt8>, _ kekLength: Int, _ input: UnsafePointer<UInt8>, _ length: Int,
+                 _ out: UnsafeMutablePointer<UInt8>) -> Int32
 @_silgen_name("bitten_ck_random")
 func _ck_random(_ p: UnsafeMutableRawPointer, _ n: Int) -> Int32
 
@@ -253,7 +258,40 @@ public struct SharedSecret: ContiguousBytes {
   }
 }
 
-// ---- AES-GCM --------------------------------------------------------------
+// ---- authenticated encryption --------------------------------------------------------------
+
+/// Seals (op 0) or opens (op 1) with one of the C core's ciphers.
+func _aead(_ cipher: (Int32, UnsafePointer<Int>) -> Int32, _ op: Int32, key: SymmetricKey, nonce: [UInt8], aad: [UInt8],
+           input: [UInt8], tag: inout [UInt8]) throws -> [UInt8] {
+  let kc = key.bytes.count
+  var out = [UInt8](repeating: 0, count: input.count)
+  var rc: Int32 = 0
+  key.bytes.withUnsafeBytes { k in
+    nonce.withUnsafeBytes { n in
+      aad.withUnsafeBytes { a in
+        input.withUnsafeBytes { i in
+          out.withUnsafeMutableBytes { o in
+            tag.withUnsafeMutableBytes { t in
+              // C never reads through an empty buffer's pointer.
+              let dummy = UnsafeRawPointer(bitPattern: 16)!
+              let argv: [Int] = [
+                Int(bitPattern: k.baseAddress!), kc,
+                Int(bitPattern: n.baseAddress!), n.count,
+                Int(bitPattern: a.baseAddress ?? dummy), a.count,
+                Int(bitPattern: i.baseAddress ?? dummy), i.count,
+                Int(bitPattern: o.baseAddress ?? UnsafeMutableRawPointer(mutating: dummy)),
+                Int(bitPattern: t.baseAddress!),
+              ]
+              rc = argv.withUnsafeBufferPointer { cipher(op, $0.baseAddress!) }
+            }
+          }
+        }
+      }
+    }
+  }
+  if rc != 0 { throw CryptoKitError.authenticationFailure }
+  return out
+}
 
 public enum AES {
   public enum GCM {
@@ -306,6 +344,11 @@ public enum AES {
         tag = Data(b[(b.count - 16)...])
       }
 
+      public init<D: DataProtocol>(combined: D) throws {
+        if combined.count < 28 { throw CryptoKitError.incorrectParameterSize }
+        self.init(combined: Data(_bytes(of: combined)))
+      }
+
       public init<C: DataProtocol, T: DataProtocol>(nonce: AES.GCM.Nonce, ciphertext: C, tag: T) throws {
         let t = _bytes(of: tag)
         if t.count != 16 { throw CryptoKitError.incorrectParameterSize }
@@ -325,33 +368,7 @@ public enum AES {
                      tag: inout [UInt8]) throws -> [UInt8] {
       let kc = key.bytes.count
       if kc != 16 && kc != 24 && kc != 32 { throw CryptoKitError.incorrectKeySize }
-      var out = [UInt8](repeating: 0, count: input.count)
-      var rc: Int32 = 0
-      key.bytes.withUnsafeBytes { k in
-        nonce.withUnsafeBytes { n in
-          aad.withUnsafeBytes { a in
-            input.withUnsafeBytes { i in
-              out.withUnsafeMutableBytes { o in
-                tag.withUnsafeMutableBytes { t in
-                  // C never reads through an empty buffer's pointer.
-                  let dummy = UnsafeRawPointer(bitPattern: 16)!
-                  let argv: [Int] = [
-                    Int(bitPattern: k.baseAddress!), kc,
-                    Int(bitPattern: n.baseAddress!), n.count,
-                    Int(bitPattern: a.baseAddress ?? dummy), a.count,
-                    Int(bitPattern: i.baseAddress ?? dummy), i.count,
-                    Int(bitPattern: o.baseAddress ?? UnsafeMutableRawPointer(mutating: dummy)),
-                    Int(bitPattern: t.baseAddress!),
-                  ]
-                  rc = argv.withUnsafeBufferPointer { _ck_gcm(op, $0.baseAddress!) }
-                }
-              }
-            }
-          }
-        }
-      }
-      if rc != 0 { throw CryptoKitError.authenticationFailure }
-      return out
+      return try _aead(_ck_gcm, op, key: key, nonce: nonce, aad: aad, input: input, tag: &tag)
     }
 
     public static func seal<Plaintext: DataProtocol, AuthenticatedData: DataProtocol>(
@@ -384,6 +401,23 @@ public enum AES {
 
     public static func open(_ sealedBox: AES.GCM.SealedBox, using key: SymmetricKey) throws -> Data {
       return try open(sealedBox, using: key, authenticating: [UInt8]())
+    }
+  }
+
+  /// Keys encrypted with a key (RFC 3394).
+  public enum KeyWrap {
+    static func _run(_ op: Int32, _ input: [UInt8], kek: SymmetricKey, _ failure: CryptoKitError) throws -> [UInt8] {
+      if ![16, 24, 32].contains(kek.bytes.count) { throw CryptoKitError.incorrectKeySize }
+      if input.count % 8 != 0 || input.count < (op == 0 ? 16 : 24) { throw CryptoKitError.incorrectParameterSize }
+      var out = [UInt8](repeating: 0, count: op == 0 ? input.count + 8 : input.count - 8)
+      if _ck_keywrap(op, kek.bytes, kek.bytes.count, input, input.count, &out) != 0 { throw failure }
+      return out
+    }
+    public static func wrap(_ keyToWrap: SymmetricKey, using kek: SymmetricKey) throws -> Data {
+      return Data(try _run(0, keyToWrap.bytes, kek: kek, .wrapFailure))
+    }
+    public static func unwrap<WrappedKey: DataProtocol>(_ wrappedKey: WrappedKey, using kek: SymmetricKey) throws -> SymmetricKey {
+      return SymmetricKey(data: try _run(1, _bytes(of: wrappedKey), kek: kek, .unwrapFailure))
     }
   }
 }
