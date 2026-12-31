@@ -50,10 +50,7 @@ static const char kSearchFieldKey;
 - (BNSearchFieldState *)_bn_sf { return assoc_box(self, &kSearchFieldKey, [BNSearchFieldState class]); }
 SEARCH_STATE
 - (BOOL)centersPlaceholder { return [assoc(self, @selector(centersPlaceholder)) ?: @YES boolValue]; }
-- (void)setCentersPlaceholder:(BOOL)flag {
-    set_assoc(self, @selector(centersPlaceholder), @(flag));
-    self.needsDisplay = YES;
-}
+- (void)setCentersPlaceholder:(BOOL)flag { set_assoc(self, @selector(centersPlaceholder), @(flag)); }
 - (void)setCenteredLook:(BOOL)flag { self.centersPlaceholder = flag; }
 - (NSMenu *)searchMenuTemplate { return [(NSSearchFieldCell *)self.cell searchMenuTemplate]; }
 - (void)setSearchMenuTemplate:(NSMenu *)menu { [(NSSearchFieldCell *)self.cell setSearchMenuTemplate:menu]; }
@@ -76,27 +73,9 @@ SEARCH_STATE
     CGFloat line = ceil(self.font.ascender - self.font.descender), above = MAX(0, floor((b.size.height - line) / 2));
     return NSEdgeInsetsMake(above, NSMinX(text), above, MAX(0, NSMaxX(b) - NSMaxX(text)));
 }
-- (NSRect)_bn_searchBounds {
-    NSRect b = self.bounds;
-    if (!self.centersPlaceholder || self.stringValue.length || self._bn_editor) return b;
-    NSAttributedString *a = self.placeholderAttributedString;
-    if (!a.length && !self.placeholderString.length) return b;
-    CGFloat width = a.length ? a.size.width : [self.placeholderString sizeWithAttributes:@{NSFontAttributeName : self.font}].width;
-    NSSearchFieldCell *cell = self.cell;
-    NSRect text = [cell searchTextRectForBounds:b], button = [cell searchButtonRectForBounds:b];
-    CGFloat center = (NSMinX(button) + NSMinX(text) + ceil(width)) / 2;
-    b.origin.x += MAX(0, MIN(floor(NSMidX(b) - center), NSWidth(text) - ceil(width)));
-    return b;
-}
-- (void)_bn_drawText:(NSAttributedString *)text inRect:(NSRect)rect {
-    CGFloat dx = NSMinX(self._bn_searchBounds) - NSMinX(self.bounds);
-    rect.origin.x += dx;
-    if (dx > 0) rect.size.width = MIN(rect.size.width - dx, ceil(text.size.width));
-    [super _bn_drawText:text inRect:rect];
-}
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
-    [(NSSearchFieldCell *)self.cell _bn_drawButtonsInFrame:self._bn_searchBounds filled:self.stringValue.length > 0];
+    [(NSSearchFieldCell *)self.cell _bn_drawButtonsInFrame:self.bounds filled:self.stringValue.length > 0];
 }
 - (void)mouseDown:(NSEvent *)event {
     NSSearchFieldCell *cell = self.cell;
@@ -106,7 +85,7 @@ SEARCH_STATE
         self.stringValue = @"";
         self.needsDisplay = YES;
         [self sendAction:self.action to:self.target];
-    } else if (self.isEnabled && self.searchMenuTemplate && NSPointInRect(p, [cell searchButtonRectForBounds:self._bn_searchBounds]))
+    } else if (self.isEnabled && self.searchMenuTemplate && NSPointInRect(p, [cell searchButtonRectForBounds:self.bounds]))
         [self.searchMenuTemplate popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSMaxY(self.bounds)) inView:self];
     else
         [super mouseDown:event];

@@ -60,12 +60,15 @@ int main(void) {
                                            timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
         [field mouseDown:click];
         CHECK(!field.stringValue.length && target.sent == 1);
-        field.placeholderString = @"Filter";
+        field.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"Filter"
+            attributes:@{NSFontAttributeName : field.font, NSForegroundColorAttributeName : NSColor.blackColor}];
         CHECK(field.centersPlaceholder);
-        r = drawn(field);
-        CHECK(!inked(r, 4, 20) && inked(r, 65, 95));
-        field.centersPlaceholder = NO;
-        CHECK(inked(drawn(field), 4, 20));
+        for (int center = 0; center < 2; center++) {
+            field.centersPlaceholder = center;
+            r = drawn(field);
+            CHECK(inked(r, 4, 20) && inked(r, 22, 50));
+            CHECK(!inked(r, 65, 95));
+        }
         for (int explicit = 0; explicit < 2; explicit++) {
             NSKeyedArchiver *out = [[NSKeyedArchiver alloc] initRequiringSecureCoding:NO];
             [out encodeInt:0x14700041 forKey:@"NSCellFlags"];
