@@ -19,13 +19,15 @@
 #include <unwind.h>
 
 #include "dx.h"
+#include "loader_internal.h"
 
 void __register_frame(void *begin);
 void __deregister_frame(void *begin);
 
 enum {
     DWARF_RBX = 3, DWARF_RBP = 6, DWARF_RSP = 7, DWARF_RA = 16,
-    CFA_OFFSET = 0x80, CFA_DEF_CFA = 0x0c,
+    CFA_OFFSET = 0x80, CFA_DEF_CFA = 0x0c, CFA_VAL_EXPRESSION = 0x16,
+    OP_DEREF = 0x06, OP_CONST1U = 0x08, OP_CONST8U = 0x0e, OP_AND = 0x1a, OP_MINUS = 0x1c,
     PE_ABSPTR = 0x00, PE_OMIT = 0xff, PE_PCREL = 0x10, PE_INDIRECT = 0x80,
 };
 
@@ -134,6 +136,59 @@ static size_t begin_fde(struct out *o, size_t cie, uintptr_t pc, uintptr_t size,
     put_uleb(o, 8);
     put64(o, lsda);
     return start;
+}
+
+/* ---- Swift's async functions ---------------------------------------------
+ *
+ * Their first instruction sets bit 60 of the caller's rbp, before saving it,
+ * to mark the frame for debuggers; their last clears it again. Unwinding has
+ * to clear it as well: the caller's frame is found through that register. */
+
+static int marks_rbp(uintptr_t pc) {
+    static const uint8_t bts[] = {0x48, 0x0f, 0xba, 0xed, 0x3c}; /* btsq $60, %rbp */
+    static const uint8_t or[] = {0x48, 0x0b, 0x2d};              /* orq flags(%rip), %rbp */
+    return !memcmp((const void *)pc, bts, sizeof bts) || !memcmp((const void *)pc, or, sizeof or);
+}
+/* The caller's rbp is what lies `offset` below the CFA, without the mark. */
+static void put_marked_rbp(struct out *o, uint8_t offset) {
+    put8(o, CFA_VAL_EXPRESSION);
+    put_uleb(o, DWARF_RBP);
+    put_uleb(o, 14);
+    put8(o, OP_CONST1U);
+    put8(o, offset);
+    put8(o, OP_MINUS);
+    put8(o, OP_DEREF);
+    put8(o, OP_CONST8U);
+    put64(o, ~((uint64_t)1 << 60));
+    put8(o, OP_AND);
+}
+/* Copies an async function's frame instructions; the data alignment is -8. */
+static void put_marked_insns(struct out *o, const uint8_t *p, const uint8_t *end) {
+    while (p < end) {
+        const uint8_t *insn = p;
+        uint8_t op = *p++;
+        if ((op & 0xc0) == CFA_OFFSET) {
+            uint64_t slot = get_uleb(&p, end);
+            if (op == (CFA_OFFSET | DWARF_RBP) && slot < 32) {
+                put_marked_rbp(o, (uint8_t)(slot * 8));
+                continue;
+            }
+        } else if (!(op & 0xc0)) {
+            /* operands: numbers, then a block's length and the block */
+            static const uint8_t numbers[0x17] = {[0x05] = 2, [0x06] = 1, [0x07] = 1, [0x08] = 1, [0x09] = 2, [0x0c] = 2,
+                [0x0d] = 1, [0x0e] = 1, [0x10] = 1, [0x11] = 2, [0x12] = 2, [0x13] = 1, [0x14] = 2, [0x15] = 2, [0x16] = 1};
+            if (op == 0x01) p += 8;                    /* set_loc */
+            else if (op >= 0x02 && op <= 0x04) p += 1 << (op - 2); /* advance_loc1, 2, 4 */
+            else if (op == 0x2e) get_uleb(&p, end);    /* GNU_args_size */
+            else if (op < sizeof numbers) for (int i = 0; i < numbers[op]; i++) get_uleb(&p, end);
+            if (op == 0x0f || op == 0x10 || op == CFA_VAL_EXPRESSION) {
+                uint64_t n = get_uleb(&p, end);
+                p += n;
+            }
+        }
+        if (p > end) p = end;
+        put(o, insn, (size_t)(p - insn));
+    }
 }
 
 /* ---- __eh_frame ---------------------------------------------------------- */
@@ -263,6 +318,9 @@ struct table {
     size_t n_fdes;
     const uint8_t *copied_cie; /* the last __eh_frame CIE rewritten, and where to */
     size_t copied_at;
+    int copied_by_8; /* its data alignment is -8 */
+    const uint8_t *starts, *starts_end; /* what is unread of LC_FUNCTION_STARTS */
+    uint64_t start;                     /* the last function start read */
 };
 
 static void copy_fde(struct table *t, const struct fde *f) {
@@ -272,6 +330,7 @@ static void copy_fde(struct table *t, const struct fde *f) {
         t->copied_at = begin_cie(&t->o, c.personality, c.signal);
         put_uleb(&t->o, c.code_align);
         const uint8_t *p = c.data_align;
+        t->copied_by_8 = *p == 0x78;
         do put8(&t->o, *p);
         while (*p++ & 0x80);
         put8(&t->o, c.ra);
@@ -281,7 +340,8 @@ static void copy_fde(struct table *t, const struct fde *f) {
         t->copied_cie = f->cie;
     }
     size_t start = begin_fde(&t->o, t->copied_at, f->pc, f->size, f->lsda);
-    put(&t->o, f->insns, (size_t)(f->end - f->insns));
+    if (t->copied_by_8 && marks_rbp(f->pc)) put_marked_insns(&t->o, f->insns, f->end);
+    else put(&t->o, f->insns, (size_t)(f->end - f->insns));
     finish_entry(&t->o, start);
 }
 
@@ -341,24 +401,20 @@ static void frameless_registers(uint32_t enc, unsigned count, uint8_t out[6]) {
     }
 }
 
-static void emit_compact(struct table *t, uint32_t func, uint32_t end, uint32_t enc, uintptr_t lsda) {
+static void put_compact(struct table *t, uint32_t func, uint32_t end, uint32_t enc, uintptr_t lsda, int marked) {
     uintptr_t pc = t->base + func;
     uint32_t mode = enc & UNWIND_MODE_MASK;
-    if (!mode || end <= func) return;
-    if (mode == UNWIND_MODE_DWARF) {
-        const struct fde *f = find_fde(t, pc);
-        if (f) copy_fde(t, f);
-        return;
-    }
-    if (mode > UNWIND_MODE_STACK_IND) return;
     size_t cie = compact_cie(t, enc >> UNWIND_PERSONALITY_SHIFT & 3);
     size_t start = begin_fde(&t->o, cie, pc, end - func, lsda);
     if (mode == UNWIND_MODE_RBP_FRAME) {
         put8(&t->o, CFA_DEF_CFA);
         put_uleb(&t->o, DWARF_RBP);
         put_uleb(&t->o, 16);
-        put8(&t->o, CFA_OFFSET | DWARF_RBP);
-        put_uleb(&t->o, 2);
+        if (marked) put_marked_rbp(&t->o, 16);
+        else {
+            put8(&t->o, CFA_OFFSET | DWARF_RBP);
+            put_uleb(&t->o, 2);
+        }
         unsigned first = 2 + (enc >> 16 & 0xff);
         for (unsigned i = 0; i < 5; i++) {
             unsigned reg = enc >> (3 * i) & 7;
@@ -385,6 +441,41 @@ static void emit_compact(struct table *t, uint32_t func, uint32_t end, uint32_t 
         }
     }
     finish_entry(&t->o, start);
+}
+
+/* The first function that starts after `func`, or UINT64_MAX. The entries,
+ * and so what is asked for, come in order of address. */
+static uint64_t start_after(struct table *t, uint64_t func) {
+    while (t->start <= func) {
+        uint64_t step = t->starts < t->starts_end ? get_uleb(&t->starts, t->starts_end) : 0;
+        t->start = step ? t->start + step : UINT64_MAX;
+    }
+    return t->start;
+}
+
+static void emit_compact(struct table *t, uint32_t func, uint32_t end, uint32_t enc, uintptr_t lsda) {
+    uint32_t mode = enc & UNWIND_MODE_MASK;
+    if (!mode || end <= func) return;
+    if (mode == UNWIND_MODE_DWARF) {
+        const struct fde *f = find_fde(t, t->base + func);
+        if (f) copy_fde(t, f);
+        return;
+    }
+    if (mode > UNWIND_MODE_STACK_IND) return;
+    int marked = mode == UNWIND_MODE_RBP_FRAME && marks_rbp(t->base + func);
+    /* Linkers give neighbouring functions with the same code one entry (not
+     * those with an LSDA, whose addresses count from the entry's start), so
+     * it is cut where async functions and others meet. */
+    if (mode == UNWIND_MODE_RBP_FRAME && !lsda) {
+        for (uint64_t at = start_after(t, func); at < end; at = start_after(t, at)) {
+            int marks = marks_rbp(t->base + at);
+            if (marks == marked) continue;
+            put_compact(t, func, (uint32_t)at, enc, 0, marked);
+            func = (uint32_t)at;
+            marked = marks;
+        }
+    }
+    put_compact(t, func, end, enc, lsda, marked);
 }
 
 static uintptr_t find_lsda(const struct table *t, const struct unwind_lsda *list, size_t n, uint32_t func) {
@@ -436,6 +527,14 @@ static void register_image(const void *header) {
     size_t info_size = 0, eh_size = 0;
     const uint8_t *info = dx_image_section(img, "__unwind_info", &info_size);
     const uint8_t *eh = dx_image_section(img, "__eh_frame", &eh_size);
+    for (int i = 0; i < img->nsegs; i++) { /* the list, as far as its segment goes: a damaged file may say more */
+        const struct seg *s = &img->segs[i];
+        if (img->starts_off < s->fileoff || img->starts_off - s->fileoff >= s->filesize) continue;
+        uint64_t left = s->filesize - (img->starts_off - s->fileoff);
+        t.starts = (const uint8_t *)(img->slide + s->vmaddr + (img->starts_off - s->fileoff));
+        t.starts_end = t.starts + (img->starts_size < left ? img->starts_size : left);
+        break;
+    }
     if (eh && eh_size) t.fdes = read_eh_frame(eh, eh_size, &t.n_fdes);
     if (info && info_size >= sizeof(struct unwind_header)) convert_unwind_info(&t, info);
     else for (size_t i = 0; i < t.n_fdes; i++) copy_fde(&t, &t.fdes[i]);

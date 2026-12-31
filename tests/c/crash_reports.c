@@ -1,5 +1,6 @@
 // A program that ends itself leaves word of it: abort() writes a crash
-// report to its home, and BITTEN_EXIT_REPORT says who called exit.
+// report to its home, and BITTEN_EXIT_REPORT says who called exit. A crash
+// report shows the callers of a Swift async function too.
 #include <darwin.h>
 
 extern int fork(void), execv(const char *, char *const *), waitpid(int, int *, int), pipe(int *), dup2(int, int);
@@ -30,6 +31,8 @@ static int run(const char *self, const char *how, int *pid) {
 __attribute__((noinline)) static void leave(const char *how) {
     if (!strcmp(how, "abort")) abort();
     if (!strcmp(how, "exit")) exit(4);
+    /* as after an async function's first instruction: rbp is marked */
+    if (!strcmp(how, "marked")) __asm__ volatile("btsq $60, %rbp\n movl %eax, 0x10");
     _exit(5);
 }
 
@@ -49,6 +52,16 @@ int main(int argc, char **argv) {
     CHECK(n > 0);
     said[n] = 0;
     CHECK(strstr(said, "SIGABRT") && strstr(said, "crash_reports + 0x"));
+    close(fd);
+
+    CHECK((run(argv[0], "marked", &pid) & 0x7f) == 11);
+    snprintf(path, sizeof path, "%s/Library/Logs/DiagnosticReports/crash_reports-%d.crash", home, pid);
+    CHECK((fd = open(path, 0)) >= 0);
+    CHECK((n = read(fd, said, sizeof said - 1)) > 0);
+    said[n] = 0;
+    CHECK(strstr(said, "SIGSEGV"));
+    const char *caller = strstr(said, "#2 ");
+    CHECK(caller && strstr(caller, "crash_reports + 0x"));
 
     CHECK(run(argv[0], "exit", &pid) >> 8 == 4 && !said[0]);
     setenv("BITTEN_EXIT_REPORT", "1", 1);

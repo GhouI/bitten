@@ -44,6 +44,7 @@ struct dx_image {
     struct dyld_info_command dyld_info;
     int has_dyld_info;
     uint32_t trie_off, trie_size;
+    uint32_t starts_off, starts_size; /* LC_FUNCTION_STARTS */
     uint32_t chained_off, chained_size;
     uint64_t entryoff;
     int has_entry;
