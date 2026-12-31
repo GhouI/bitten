@@ -14,6 +14,7 @@ open class JSONEncoder {
     case secondsSince1970
     case millisecondsSince1970
     case iso8601
+    case formatted(DateFormatter)
     case custom((Date, any Encoder) throws -> Void)
   }
 
@@ -39,7 +40,7 @@ open class JSONEncoder {
   open var dataEncodingStrategy: DataEncodingStrategy = .base64
   open var nonConformingFloatEncodingStrategy: NonConformingFloatEncodingStrategy = .throw
   open var keyEncodingStrategy: KeyEncodingStrategy = .useDefaultKeys
-  open var userInfo: [CodingUserInfoKey: any Sendable] = [:]
+  open var userInfo: [CodingUserInfoKey: Any] = [:]
 
   public init() {}
 
@@ -119,7 +120,7 @@ internal final class _JSONEncoderImpl: Encoder {
     }
     set { stored = newValue }
   }
-  var userInfo: [CodingUserInfoKey: Any] { return _anyUserInfo(options.userInfo) }
+  var userInfo: [CodingUserInfoKey: Any] { return options.userInfo }
   let node = _JSONNode()
 
   init(options: JSONEncoder, codingPath: [any CodingKey]) {
@@ -191,6 +192,7 @@ internal final class _JSONEncoderImpl: Encoder {
       case .secondsSince1970: return .value(try boxDouble(date.timeIntervalSince1970))
       case .millisecondsSince1970: return .value(try boxDouble(date.timeIntervalSince1970 * 1000))
       case .iso8601: return .value(.string(_iso8601String(date)))
+      case .formatted(let f): return .value(.string(f.string(from: date)))
       case .custom(let f):
         let sub = _JSONEncoderImpl(options: options, codingPath: path())
         try f(date, sub)

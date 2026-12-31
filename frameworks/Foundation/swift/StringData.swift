@@ -97,4 +97,26 @@ extension String {
   public init(contentsOf url: __shared URL) throws {
     try self.init(contentsOf: url, encoding: .utf8)
   }
+  public init(contentsOfFile path: __shared String) throws { try self.init(contentsOf: URL(fileURLWithPath: path)) }
+  /// The text, in the encoding its first bytes or its content show.
+  public init(contentsOf url: __shared URL, usedEncoding: inout Encoding) throws {
+    var used: UInt = 0
+    self = try NSString(contentsOf: url, usedEncoding: &used) as String
+    usedEncoding = Encoding(rawValue: used)
+  }
+  public init(contentsOfFile path: __shared String, usedEncoding: inout Encoding) throws {
+    try self.init(contentsOf: URL(fileURLWithPath: path), usedEncoding: &usedEncoding)
+  }
+  public init?(utf8String bytes: UnsafePointer<CChar>) {
+    guard let s = String(validatingCString: bytes) else { return nil }
+    self = s
+  }
+  public init?(utf8String bytes: [CChar]) {
+    guard let s = String(validating: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self) else { return nil }
+    self = s
+  }
+  public init?(bytesNoCopy bytes: UnsafeMutableRawPointer, length: Int, encoding: Encoding, freeWhenDone flag: Bool) {
+    defer { if flag { free(bytes) } }
+    self.init(data: Data(bytes: bytes, count: length), encoding: encoding)
+  }
 }

@@ -81,6 +81,7 @@ typedef void (^BNDownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
     BNProtocolRun *_protocolRun;
     NSURL *_uploadFile;
     NSData *_uploadData;
+    BOOL _uploadStreamed;
     BNDataCompletion _dataCompletion;
     void (^_streamResponse)(NSURLResponse *);
     void (^_streamData)(NSData *);

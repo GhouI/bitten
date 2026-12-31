@@ -71,13 +71,51 @@ extension NSSet: Sequence {
   public func makeIterator() -> NSFastEnumerationIterator { return NSFastEnumerationIterator(self) }
 }
 extension NSDictionary: Sequence {
-  public struct Iterator: IteratorProtocol {
-    var keys: NSFastEnumerationIterator
-    let dictionary: NSDictionary
-    public mutating func next() -> (key: Any, value: Any)? {
+  public final class Iterator: IteratorProtocol {
+    private var keys: NSFastEnumerationIterator
+    private let dictionary: NSDictionary
+    fileprivate init(_ dictionary: NSDictionary) {
+      keys = NSFastEnumerationIterator(dictionary)
+      self.dictionary = dictionary
+    }
+    public func next() -> (key: Any, value: Any)? {
       guard let k = keys.next() else { return nil }
       return (k, dictionary.object(forKey: k)!)
     }
   }
-  public func makeIterator() -> Iterator { return Iterator(keys: NSFastEnumerationIterator(self), dictionary: self) }
+  public func makeIterator() -> Iterator { return Iterator(self) }
+}
+extension NSEnumerator: Sequence {
+  public func makeIterator() -> NSFastEnumerationIterator { return NSFastEnumerationIterator(self) }
+}
+
+public struct NSIndexSetIterator: IteratorProtocol {
+  public typealias Element = Int
+  internal let _set: NSIndexSet
+  internal var _next: Int
+  internal init(_ set: NSIndexSet) {
+    _set = set
+    _next = set.firstIndex
+  }
+  public mutating func next() -> Int? {
+    guard _next != NSNotFound else { return nil }
+    defer { _next = _set.indexGreaterThanIndex(_next) }
+    return _next
+  }
+}
+extension NSIndexSet: Sequence {
+  public func makeIterator() -> NSIndexSetIterator { return NSIndexSetIterator(self) }
+}
+
+extension NSArray {
+  @nonobjc public convenience init(array anArray: __shared NSArray) { self.init(array: anArray as Array) }
+}
+extension NSDictionary {
+  @nonobjc public convenience init(dictionary otherDictionary: __shared NSDictionary) {
+    self.init(dictionary: otherDictionary as Dictionary)
+  }
+}
+extension NSSet {
+  @nonobjc public convenience init(set anSet: __shared NSSet) { self.init(set: anSet as Set) }
+  @nonobjc public convenience init(objects elements: Any...) { self.init(array: elements) }
 }

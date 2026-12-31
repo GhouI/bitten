@@ -151,6 +151,11 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
     t->_uploadData = d ? [d copy] : [NSData data];
     return [self _bn_add:t];
 }
+- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:(NSURLRequest *)r {
+    NSURLSessionUploadTask *t = [[NSURLSessionUploadTask alloc] initWithBNSession:self request:[self _bn_request:r]];
+    t->_uploadStreamed = YES;
+    return [self _bn_add:t];
+}
 - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)r {
     return [self _bn_add:[[NSURLSessionDownloadTask alloc] initWithBNSession:self request:[self _bn_request:r]]];
 }

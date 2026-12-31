@@ -362,37 +362,6 @@ extension UInt64: _ObjectiveCBridgeable {
   public static func _unconditionallyBridgeFromObjectiveC(_ source: NSNumber?) -> UInt64 { return source?.uint64Value ?? 0 }
 }
 
-extension Int {
-  public init(truncating number: __shared NSNumber) { self = number.intValue }
-}
-extension UInt {
-  public init(truncating number: __shared NSNumber) { self = number.uintValue }
-}
-extension Int32 {
-  public init(truncating number: __shared NSNumber) { self = number.int32Value }
-}
-extension UInt32 {
-  public init(truncating number: __shared NSNumber) { self = number.uint32Value }
-}
-extension Int64 {
-  public init(truncating number: __shared NSNumber) { self = number.int64Value }
-}
-extension UInt64 {
-  public init(truncating number: __shared NSNumber) { self = number.uint64Value }
-}
-extension Double {
-  public init(truncating number: __shared NSNumber) { self = number.doubleValue }
-}
-extension Float {
-  public init(truncating number: __shared NSNumber) { self = number.floatValue }
-}
-extension Bool {
-  public init(truncating number: __shared NSNumber) { self = number.boolValue }
-}
-extension CGFloat {
-  public init(truncating number: __shared NSNumber) { self = CGFloat(number.doubleValue) }
-}
-
 // Objects print through -description and -debugDescription, as on macOS
 // (`print(NSNumber(value: 1.5))` is "1.5", not the class's name).
 extension NSObject: CustomStringConvertible, CustomDebugStringConvertible {}

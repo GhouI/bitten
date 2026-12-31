@@ -26,6 +26,7 @@ public struct IndexSet: CustomStringConvertible, CustomDebugStringConvertible, E
     public func index(after i: Int) -> Int { return i + 1 }
     public func index(before i: Int) -> Int { return i - 1 }
     public static func == (a: RangeView, b: RangeView) -> Bool { return a.ranges == b.ranges }
+    public func makeIterator() -> IndexingIterator<RangeView> { return IndexingIterator(_elements: self) }
   }
 
   public init() { _ranges = [] }
@@ -130,8 +131,21 @@ public struct IndexSet: CustomStringConvertible, CustomDebugStringConvertible, E
     if !placed { out.append(lo..<hi) }
     _ranges = out
   }
+  public mutating func insert(integersIn range: ClosedRange<Element>) { insert(integersIn: Range(range)) }
   public mutating func insert<R: RangeExpression>(integersIn range: R) where R.Bound == Element {
     insert(integersIn: range.relative(to: 0..<Int.max))
+  }
+  public func contains<R: RangeExpression>(integersIn range: R) -> Bool where R.Bound == Element {
+    return contains(integersIn: range.relative(to: 0..<Int.max))
+  }
+  public func intersects<R: RangeExpression>(integersIn range: R) -> Bool where R.Bound == Element {
+    return intersects(integersIn: range.relative(to: 0..<Int.max))
+  }
+  public func count<R: RangeExpression>(in range: R) -> Int where R.Bound == Element {
+    return count(in: range.relative(to: 0..<Int.max))
+  }
+  public func rangeView<R: RangeExpression>(of range: R) -> RangeView where R.Bound == Element {
+    return rangeView(of: range.relative(to: 0..<Int.max))
   }
   public mutating func remove(integersIn range: Range<Element>) {
     if range.isEmpty { return }
@@ -146,6 +160,7 @@ public struct IndexSet: CustomStringConvertible, CustomDebugStringConvertible, E
     }
     _ranges = out
   }
+  public mutating func remove(integersIn range: ClosedRange<Element>) { remove(integersIn: Range(range)) }
   public mutating func remove<R: RangeExpression>(integersIn range: R) where R.Bound == Element {
     remove(integersIn: range.relative(to: 0..<Int.max))
   }

@@ -241,7 +241,14 @@ extension FormatStyle where Self == Date.ISO8601FormatStyle {
   public static var iso8601: Date.ISO8601FormatStyle { return Date.ISO8601FormatStyle() }
 }
 extension ParseStrategy where Self == Date.ISO8601FormatStyle {
+  @_disfavoredOverload
   public static var iso8601: Date.ISO8601FormatStyle { return Date.ISO8601FormatStyle() }
+}
+extension ParseableFormatStyle where Self == Date.ISO8601FormatStyle {
+  public static var iso8601: Date.ISO8601FormatStyle { return Date.ISO8601FormatStyle() }
+}
+extension Date {
+  public func ISO8601Format(_ style: ISO8601FormatStyle = .init()) -> String { return style.format(self) }
 }
 extension Date.ISO8601FormatStyle: ParseableFormatStyle {
   public var parseStrategy: Date.ISO8601FormatStyle { return self }

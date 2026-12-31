@@ -1,6 +1,6 @@
 // URLSession against a local server (tests/foundation/urlserver.py): data
 // tasks, headers, redirects (followed, refused, too many), cookies, POST
-// and PUT bodies, compressed bodies, downloads, delegates, cancelling,
+// and PUT bodies, streamed bodies, compressed bodies, downloads, delegates, cancelling,
 // errors, timeouts, data: and file: URLs, metrics, and WebSockets.
 #import <Foundation/Foundation.h>
 #include <stdio.h>
@@ -39,7 +39,8 @@ static NSString *text(NSData *d) { return [[NSString alloc] initWithData:d encod
 @property BOOL completed, refuseRedirect, sawMetrics;
 @property NSString *downloaded, *openedProtocol;
 @property NSInteger closeCode;
-@property int redirects;
+@property int redirects, streamsGiven;
+@property NSInputStream *nextStream;
 @property dispatch_semaphore_t done;
 @end
 @implementation Watcher
@@ -60,6 +61,10 @@ static NSString *text(NSData *d) { return [[NSString alloc] initWithData:d encod
         newRequest:(NSURLRequest *)req completionHandler:(void (^)(NSURLRequest *))h {
     self.redirects++;
     h(self.refuseRedirect ? nil : req);
+}
+- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t needNewBodyStream:(void (^)(NSInputStream *))h {
+    self.streamsGiven++;
+    h(self.nextStream);
 }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)m {
     self.sawMetrics = m.transactionMetrics.count > 0 && m.transactionMetrics.lastObject.remotePort != nil;
@@ -211,6 +216,40 @@ int main(void) {
     CHECK([text(r.data) isEqual:@"{}"] && [((NSURLResponse *)r.response).MIMEType isEqual:@"application/json"] &&
           ![r.response isKindOfClass:[NSHTTPURLResponse class]]);
     [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
+
+    /* a streamed body: in chunks, or whole when its length is known; a
+     * redirect that repeats it asks for another stream */
+    NSData *bytes = [@"from a stream" dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableURLRequest *streamed = [NSMutableURLRequest requestWithURL:U(@"/how")];
+    streamed.HTTPMethod = @"POST";
+    streamed.HTTPBody = bytes;
+    streamed.HTTPBodyStream = [NSInputStream inputStreamWithData:bytes];
+    CHECK(!streamed.HTTPBody && streamed.HTTPBodyStream);
+    r = fetch(s, streamed);
+    CHECK(!r.error && [text(r.data) isEqual:@"chunked:from a stream"]);
+    streamed.HTTPBodyStream = [NSInputStream inputStreamWithData:bytes];
+    [streamed setValue:@"13" forHTTPHeaderField:@"Content-Length"];
+    r = fetch(s, streamed);
+    CHECK(!r.error && [text(r.data) isEqual:@"length 13:from a stream"]);
+    [streamed setValue:nil forHTTPHeaderField:@"Content-Length"];
+    streamed.URL = U(@"/again");
+    streamed.HTTPBodyStream = [NSInputStream inputStreamWithData:bytes];
+    r = fetch(s, streamed);
+    CHECK(r.error.code == NSURLErrorRequestBodyStreamExhausted && [r.error.domain isEqual:NSURLErrorDomain]);
+    for (int given = 0; given < 2; given++) {
+        Watcher *feeder = [Watcher new];
+        NSURLSession *fs = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]
+                                                         delegate:feeder delegateQueue:nil];
+        feeder.nextStream = given ? [NSInputStream inputStreamWithData:bytes] : nil;
+        streamed.URL = U(@"/how");
+        streamed.HTTPBodyStream = nil;
+        [[fs uploadTaskWithStreamedRequest:streamed] resume];
+        [feeder wait];
+        CHECK(feeder.streamsGiven == 1);
+        if (given) CHECK(!feeder.completedError && [text(feeder.received) isEqual:@"chunked:from a stream"]);
+        else CHECK(feeder.completedError.code == NSURLErrorRequestBodyStreamExhausted);
+        [fs finishTasksAndInvalidate];
+    }
 
     /* delegates: response, data in pieces, metrics, refusing a redirect */
     Watcher *w = [Watcher new];

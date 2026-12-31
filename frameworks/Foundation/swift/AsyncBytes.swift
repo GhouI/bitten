@@ -122,54 +122,159 @@ extension AsyncSequence where Element == UInt8 {
   public var lines: AsyncLineSequence<Self> { return AsyncLineSequence(self) }
 }
 
-/// Bytes loaded by a function on first use, then handed out one at a time.
-public struct _LoadedBytes: AsyncSequence {
-  public typealias Element = UInt8
-  let load: @Sendable () async throws -> Data
-  public struct AsyncIterator: AsyncIteratorProtocol {
-    let load: @Sendable () async throws -> Data
-    var data: Data? = nil
-    var at = 0
-    var finished = false
-    public mutating func next() async throws -> UInt8? {
-      if finished { return nil }
-      if Task.isCancelled { finished = true; throw CancellationError() }
-      if data == nil {
-        do {
-          data = try await load()
-        } catch {
-          finished = true
-          throw error
+/// The bytes an iterator has at hand. Its three fields and next() are part
+/// of the ABI: programs take a byte themselves and only call in when the
+/// buffer is empty.
+@frozen @usableFromInline
+internal struct _AsyncBytesBuffer: @unchecked Sendable {
+  @usableFromInline internal var storage: AnyObject?
+  @usableFromInline internal var nextPointer: UnsafeRawPointer
+  @usableFromInline internal var endPointer: UnsafeRawPointer
+
+  internal final class Storage {
+    let bytes = UnsafeMutableRawPointer.allocate(byteCount: Storage.size, alignment: 16)
+    static let size = 16384
+    /// Puts at most `size` bytes into the buffer; 0 is the end.
+    var read: ((UnsafeMutableRawBufferPointer) async throws -> Int)?
+    init(_ read: ((UnsafeMutableRawBufferPointer) async throws -> Int)?) { self.read = read }
+    deinit { bytes.deallocate() }
+  }
+
+  internal init(_ read: @escaping (UnsafeMutableRawBufferPointer) async throws -> Int) {
+    let s = Storage(read)
+    storage = s
+    nextPointer = UnsafeRawPointer(s.bytes)
+    endPointer = nextPointer
+  }
+
+  @inline(never) @usableFromInline
+  internal mutating func reloadBufferAndNext() async throws -> UInt8? {
+    var s = storage as! Storage
+    guard let read = s.read else { return nil }
+    storage = nil
+    if !isKnownUniquelyReferenced(&s) { s = Storage(read) }   // a copy of the iterator still reads the old bytes
+    storage = s
+    nextPointer = UnsafeRawPointer(s.bytes)
+    endPointer = nextPointer
+    do {
+            let n = try await read(UnsafeMutableRawBufferPointer(start: s.bytes, count: Storage.size))
+      if n == 0 {
+        s.read = nil
+        return nil
+      }
+      endPointer = nextPointer + n
+    } catch {
+      s.read = nil
+      throw error
+    }
+    let byte = nextPointer.load(as: UInt8.self)
+    nextPointer += 1
+    return byte
+  }
+
+  @inlinable @inline(__always)
+  internal mutating func next() async throws -> UInt8? {
+    if _fastPath(nextPointer != endPointer) {
+      let byte = nextPointer.load(as: UInt8.self)
+      nextPointer = nextPointer + 1
+      return byte
+    }
+    return try await reloadBufferAndNext()
+  }
+}
+
+/// Reads a descriptor a piece at a time, as the pieces come: a wait for a
+/// pipe or a terminal ends when the task is cancelled.
+internal enum _DescriptorReader {
+  private static let queue = DispatchQueue(label: "com.apple.Foundation.AsyncBytes", attributes: .concurrent)
+  private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
+    func set() { lock.lock(); on = true; lock.unlock() }
+  }
+  static func read(_ fd: Int32, _ buffer: UnsafeMutableRawBufferPointer) async throws -> Int {
+    let cancelled = Flag()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (c: CheckedContinuation<Int, Error>) in
+        queue.async {
+          while true {
+            if cancelled.isSet { return c.resume(throwing: CancellationError()) }
+            var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&p, 1, 50)
+            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+            let n = Darwin.read(fd, buffer.baseAddress, buffer.count)
+            if n >= 0 { return c.resume(returning: n) }
+            if errno == EINTR || errno == EAGAIN { continue }
+            return c.resume(throwing: NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil))
+          }
         }
       }
-      guard let d = data, at < d.count else { finished = true; return nil }
-      defer { at += 1 }
-      return d[d.startIndex + at]
+    } onCancel: {
+      cancelled.set()
     }
   }
-  public func makeAsyncIterator() -> AsyncIterator { return AsyncIterator(load: load) }
 }
 
 extension URL {
-  public typealias AsyncBytes = _LoadedBytes
   /// The resource's bytes: a file read, or a URL loaded.
-  public var resourceBytes: URL.AsyncBytes {
-    let url = self
-    return _LoadedBytes {
-      if url.isFileURL { return try Data(contentsOf: url) }
-      return try await URLSession.shared.data(from: url).0
+  public struct AsyncBytes: AsyncSequence, Sendable {
+    public typealias Element = UInt8
+    internal let url: URL
+
+    @frozen
+    public struct AsyncIterator: AsyncIteratorProtocol, Sendable {
+      @usableFromInline internal var buffer: _AsyncBytesBuffer
+      @inlinable @inline(__always)
+      public mutating func next() async throws -> UInt8? { return try await buffer.next() }
+    }
+    public func makeAsyncIterator() -> AsyncIterator {
+      let source = _URLSource(url)
+      return AsyncIterator(buffer: _AsyncBytesBuffer { try await source.read($0) })
     }
   }
+  public var resourceBytes: URL.AsyncBytes { return AsyncBytes(url: self) }
   public var lines: AsyncLineSequence<URL.AsyncBytes> { return resourceBytes.lines }
 }
 
-extension FileHandle {
-  public typealias AsyncBytes = _LoadedBytes
-  /// The rest of the file's bytes.
-  public var bytes: FileHandle.AsyncBytes {
-    let handle = self
-    return _LoadedBytes { handle.readDataToEndOfFile() }
+/// A URL's bytes, opened or requested by the first read.
+fileprivate final class _URLSource: @unchecked Sendable {
+  let url: URL
+  var handle: FileHandle?
+  var remote: _URLByteSource?
+  init(_ url: URL) { self.url = url }
+  func read(_ into: UnsafeMutableRawBufferPointer) async throws -> Int {
+    if let remote { return try await remote.read(into) }
+    if url.isFileURL {
+      let h = try handle ?? FileHandle(forReadingFrom: url)
+      handle = h
+      return try await _DescriptorReader.read(h.fileDescriptor, into)
+    }
+    let r = _URLByteSource(try await URLSession.shared.bytes(from: url).0.transfer)
+    remote = r
+    return try await r.read(into)
   }
+}
+
+extension FileHandle {
+  /// The rest of the file's bytes, as they can be read.
+  public struct AsyncBytes: AsyncSequence, Sendable {
+    public typealias Element = UInt8
+    public typealias AsyncIterator = Iterator
+    internal let handle: FileHandle
+
+    @frozen
+    public struct Iterator: AsyncIteratorProtocol, Sendable {
+      @usableFromInline internal var buffer: _AsyncBytesBuffer
+      @inlinable @inline(__always)
+      public mutating func next() async throws -> UInt8? { return try await buffer.next() }
+    }
+    public func makeAsyncIterator() -> Iterator {
+      let handle = self.handle
+      return Iterator(buffer: _AsyncBytesBuffer { try await _DescriptorReader.read(handle.fileDescriptor, $0) })
+    }
+  }
+  public var bytes: FileHandle.AsyncBytes { return AsyncBytes(handle: self) }
 }
 
 // Single-consumer bridge. The transport worker may wait for the previous
@@ -269,38 +374,51 @@ fileprivate final class _URLByteTransfer: @unchecked Sendable {
   deinit { task.cancel() }
 }
 
+/// Copies a transfer's pieces out as there is room for them.
+fileprivate final class _URLByteSource: @unchecked Sendable {
+  let transfer: _URLByteTransfer
+  var chunk = Data()
+  init(_ transfer: _URLByteTransfer) { self.transfer = transfer }
+  func read(_ into: UnsafeMutableRawBufferPointer) async throws -> Int {
+    let transfer = self.transfer
+    if Task.isCancelled {
+      transfer.task.cancel()
+      throw URLError(.cancelled)
+    }
+    while chunk.isEmpty {
+      let next = try await withTaskCancellationHandler {
+        try await transfer.state.take()
+      } onCancel: {
+        transfer.task.cancel()
+      }
+      guard let next else { return 0 }
+      chunk = next
+    }
+    let n = Swift.min(chunk.count, into.count)
+    chunk.copyBytes(to: into.baseAddress!.assumingMemoryBound(to: UInt8.self), count: n)
+    chunk = n == chunk.count ? Data() : Data(chunk.dropFirst(n))
+    return n
+  }
+}
+
 extension URLSession {
   /// A response's body as bytes; the task is the one that loads it.
-  public struct AsyncBytes: AsyncSequence {
+  public struct AsyncBytes: AsyncSequence, Sendable {
     public typealias Element = UInt8
+    public typealias AsyncIterator = Iterator
     public var task: URLSessionDataTask { transfer.task }
     fileprivate let transfer: _URLByteTransfer
 
-    public struct AsyncIterator: AsyncIteratorProtocol {
-      fileprivate let transfer: _URLByteTransfer
-      fileprivate var chunk: Data?
-      fileprivate var at = 0
-
-      public mutating func next() async throws -> UInt8? {
-        if Task.isCancelled {
-          transfer.task.cancel()
-          throw URLError(.cancelled)
-        }
-        if chunk == nil || at == chunk!.count {
-          let transfer = self.transfer
-          chunk = try await withTaskCancellationHandler {
-            try await transfer.state.take()
-          } onCancel: {
-            transfer.task.cancel()
-          }
-          at = 0
-        }
-        guard let chunk else { return nil }
-        defer { at += 1 }
-        return chunk[chunk.startIndex + at]
-      }
+    @frozen
+    public struct Iterator: AsyncIteratorProtocol, Sendable {
+      @usableFromInline internal var buffer: _AsyncBytesBuffer
+      @inlinable @inline(__always)
+      public mutating func next() async throws -> UInt8? { return try await buffer.next() }
     }
-    public func makeAsyncIterator() -> AsyncIterator { return AsyncIterator(transfer: transfer) }
+    public func makeAsyncIterator() -> Iterator {
+      let source = _URLByteSource(transfer)
+      return Iterator(buffer: _AsyncBytesBuffer { try await source.read($0) })
+    }
   }
 
   public func bytes(for request: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws

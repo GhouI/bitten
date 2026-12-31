@@ -508,7 +508,9 @@ static NSNumberFormatterBehavior default_behavior = NSNumberFormatterBehavior10_
 - (void)setUsesGroupingSeparator:(BOOL)b { _usesGrouping = b; _groupingSet = YES; }
 - (NSUInteger)groupingSize { return (NSUInteger)_groupingSize; }
 - (void)setGroupingSize:(NSUInteger)n { _groupingSize = (NSInteger)n; }
-- (NSUInteger)secondaryGroupingSize { return (NSUInteger)_secondaryGrouping; }
+- (NSUInteger)secondaryGroupingSize { return (NSUInteger)self._groups; }
+/* Between the last group and the first: the format's size, else the locale's; 0 for the last group's. */
+- (NSInteger)_groups { return _secondaryGrouping || _patternScale ? _secondaryGrouping : self._row->groups; }
 - (void)setSecondaryGroupingSize:(NSUInteger)n { _secondaryGrouping = (NSInteger)n; }
 - (NSInteger)minimumGroupingDigits { return _minGrouping ?: MAX(self._row->minGrouping, 1); }
 - (void)setMinimumGroupingDigits:(NSInteger)n { _minGrouping = n; }
@@ -613,8 +615,8 @@ static NSNumberFormatterBehavior default_behavior = NSNumberFormatterBehavior10_
     if (_style == NSNumberFormatterScientificStyle && !_patternScale) return @"#E0";
     NSMutableString *whole = [[@"" stringByPaddingToLength:self.minimumIntegerDigits withString:@"0" startingAtIndex:0] mutableCopy];
     BOOL grouped = self.usesGroupingSeparator && _groupingSize > 0;
-    NSUInteger first = (NSUInteger)_groupingSize, second = (NSUInteger)(_secondaryGrouping ?: _groupingSize);
-    NSUInteger least = grouped ? first + (_secondaryGrouping ? second : 0) + 1 : 1;
+    NSUInteger first = (NSUInteger)_groupingSize, second = (NSUInteger)(self._groups ?: _groupingSize);
+    NSUInteger least = grouped ? first + (self._groups ? second : 0) + 1 : 1;
     while (whole.length < least) [whole insertString:@"#" atIndex:0];
     if (grouped)
         for (NSUInteger i = first; i < least; i += second + 1) [whole insertString:@"," atIndex:whole.length - i];
@@ -815,7 +817,7 @@ static NSNumberFormatterBehavior default_behavior = NSNumberFormatterBehavior10_
     /* a locale with minimum grouping digits 2 leaves "1000" whole */
     if (self.usesGroupingSeparator && _groupingSize > 0 && (NSInteger)intPart.length >= _groupingSize + self.minimumGroupingDigits) {
         NSString *g = [self _isCurrency] ? self.currencyGroupingSeparator : self.groupingSeparator;
-        for (NSInteger i = (NSInteger)intPart.length - _groupingSize; i > 0; i -= _secondaryGrouping > 0 ? _secondaryGrouping : _groupingSize)
+        for (NSInteger i = (NSInteger)intPart.length - _groupingSize; i > 0; i -= self._groups > 0 ? self._groups : _groupingSize)
             [intPart insertString:g atIndex:(NSUInteger)i];
     }
     /* fraction */

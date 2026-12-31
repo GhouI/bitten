@@ -445,8 +445,8 @@ extension NSItemProvider {
   /// A file of the given type: a copy (removed when the handler returns,
   /// as on macOS), or the file itself when opening in place is allowed.
   public func loadFileRepresentation(for contentType: UTType, openInPlace: Bool = false,
-                                     completionHandler: @escaping @Sendable (URL?, Bool, Error?) -> Void) -> NSProgress {
-    let progress: NSProgress?
+                                     completionHandler: @escaping @Sendable (URL?, Bool, Error?) -> Void) -> Progress {
+    let progress: Progress?
     if openInPlace {
       progress = loadInPlaceFileRepresentation(forTypeIdentifier: contentType.identifier) { url, inPlace, error in
         completionHandler(url, inPlace, error)
@@ -456,7 +456,7 @@ extension NSItemProvider {
         completionHandler(url, false, error)
       }
     }
-    return progress ?? NSProgress(totalUnitCount: 1)
+    return progress ?? Progress(totalUnitCount: 1)
   }
 
   /// The registered type identifiers as types.

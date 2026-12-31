@@ -608,7 +608,7 @@ SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed cale
                   livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions scrollbars storekit swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
-SWLIB_MACOS_15 := conc2behaviour conc3behaviour langbehaviour std2behaviour std3behaviour
+SWLIB_MACOS_15 := conc2behaviour conc3behaviour fnd2behaviour langbehaviour std2behaviour std3behaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
 # Besides the overlays a test links Foundation and Combine, or nothing more
 # when it is about what lies below them, or what SWLIB_LIBS_NAME says.

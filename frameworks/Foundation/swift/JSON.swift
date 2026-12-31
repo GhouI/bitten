@@ -34,13 +34,6 @@ internal struct _JSONKey: CodingKey {
   static let `super` = _JSONKey(stringValue: "super")
 }
 
-/// [CodingUserInfoKey: any Sendable] as [CodingUserInfoKey: Any], built
-/// entry by entry.
-internal func _anyUserInfo(_ info: [CodingUserInfoKey: any Sendable]) -> [CodingUserInfoKey: Any] {
-  var out: [CodingUserInfoKey: Any] = [:]
-  for (k, v) in info { out[k] = v as Any }
-  return out
-}
 
 // MARK: - key conversion
 

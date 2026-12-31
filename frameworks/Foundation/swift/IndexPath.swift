@@ -50,6 +50,10 @@ public struct IndexPath: Hashable, Sendable, RandomAccessCollection, MutableColl
       : storage.count < other.storage.count ? .orderedAscending : .orderedDescending
   }
   public static func < (a: IndexPath, b: IndexPath) -> Bool { return a.compare(b) == .orderedAscending }
+  public static func <= (a: IndexPath, b: IndexPath) -> Bool { return a.compare(b) != .orderedDescending }
+  public static func > (a: IndexPath, b: IndexPath) -> Bool { return a.compare(b) == .orderedDescending }
+  public static func >= (a: IndexPath, b: IndexPath) -> Bool { return a.compare(b) != .orderedAscending }
+  public func makeIterator() -> IndexingIterator<IndexPath> { return IndexingIterator(_elements: self) }
   public static func + (a: IndexPath, b: IndexPath) -> IndexPath { return a.appending(b) }
   public static func += (a: inout IndexPath, b: IndexPath) { a.append(b) }
 

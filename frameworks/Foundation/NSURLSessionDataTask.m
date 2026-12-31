@@ -87,6 +87,7 @@ static BOOL data_url(NSURL *url, NSData **body, NSURLResponse **resp) {
     FILE *file;
     int64_t written, lastReported;
     dispatch_semaphore_t wait;
+    NSInputStream *bodyStream;
 }
 @end
 @implementation BNTransfer
@@ -222,6 +223,12 @@ static int on_data(void *ctx, const void *bytes, size_t n) {
 static NSString *temporary_path(void) {
     return [NSTemporaryDirectory() stringByAppendingPathComponent:
                                        [NSString stringWithFormat:@"CFNetworkDownload_%@.tmp", [NSUUID UUID].UUIDString]];
+}
+
+static int64_t on_body(void *ctx, void *bytes, size_t n) {
+    BNTransfer *x = (__bridge BNTransfer *)ctx;
+    if (x->task->_cancelled) return -1;
+    return [x->bodyStream read:bytes maxLength:n];
 }
 
 static int on_progress(void *ctx, int64_t dt, int64_t dn, int64_t ut, int64_t un) {
@@ -375,6 +382,7 @@ NSString *BNDefaultUserAgent(void) {
     NSDate *taskStart = [NSDate date];
     NSString *tmpPath = nil;
     NSError *error = nil;
+    BOOL streamUsed = NO;
     for (int hop = 0;; hop++) {
         if (_cancelled) {
             error = BNURLError(NSURLErrorCancelled, _currentRequest.URL, nil);
@@ -448,6 +456,38 @@ NSString *BNDefaultUserAgent(void) {
         if (!BNHeaderKey(h, @"Accept")) h[@"Accept"] = @"*/*";
         if (!BNHeaderKey(h, @"Accept-Language")) h[@"Accept-Language"] = @"en-US,en;q=0.9";
         NSData *body = _uploadData ?: req.HTTPBody;
+        /* a streamed body is read once: to send it again, or when the
+         * request came without one, the delegate gives another */
+        NSInputStream *stream = _uploadData || _uploadFile || streamUsed ? nil : req.HTTPBodyStream;
+        if (!stream && !body && !_uploadFile && (_uploadStreamed || (streamUsed && req.HTTPBodyStream))) {
+            id d = [self _bn_delegateFor:@selector(URLSession:task:needNewBodyStream:)];
+            if (d) {
+                __block NSInputStream *given = nil;
+                dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+                [s _bn_onDelegateQueue:^{
+                    [d URLSession:s task:self needNewBodyStream:^(NSInputStream *next) {
+                        given = next;
+                        dispatch_semaphore_signal(answered);
+                    }];
+                }];
+                dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
+                stream = given;
+            }
+            if (!stream) {
+                error = BNURLError(NSURLErrorRequestBodyStreamExhausted, url, nil);
+                break;
+            }
+        }
+        int64_t streamLength = -1;
+        if (stream) {
+            streamUsed = YES;
+            NSString *lengthKey = BNHeaderKey(h, @"Content-Length");
+            if (lengthKey) {
+                streamLength = [h[lengthKey] longLongValue];
+                [h removeObjectForKey:lengthKey];
+            }
+            if (stream.streamStatus == NSStreamStatusNotOpen) [stream open];
+        }
         if (body && !BNHeaderKey(h, @"Content-Type") && [req.HTTPMethod isEqual:@"POST"])
             h[@"Content-Type"] = @"application/x-www-form-urlencoded";
         if (cfg.HTTPShouldSetCookies && req.HTTPShouldHandleCookies && cfg.HTTPCookieStorage && !BNHeaderKey(h, @"Cookie")) {
@@ -467,6 +507,8 @@ NSString *BNDefaultUserAgent(void) {
         r.body = body.bytes;
         r.body_len = body.length;
         r.body_file = _uploadFile.path.fileSystemRepresentation;
+        r.body_stream = stream != nil;
+        r.body_stream_len = streamLength;
         r.timeout = req.timeoutInterval > 0 ? MIN(req.timeoutInterval, cfg.timeoutIntervalForRequest) : cfg.timeoutIntervalForRequest;
         r.resource_timeout = cfg.timeoutIntervalForResource;
         r.decode = 1;
@@ -481,6 +523,7 @@ NSString *BNDefaultUserAgent(void) {
         x->task = self;
         x->session = s;
         x->collect = _dataCompletion != nil;
+        x->bodyStream = stream;
         x->toFile = download;
         if (x->collect && !_collected) _collected = [NSMutableData data];
         if (download) {
@@ -492,11 +535,12 @@ NSString *BNDefaultUserAgent(void) {
                 break;
             }
         }
-        bn_http_callbacks cb = {(__bridge void *)x, on_response, on_data, on_progress};
+        bn_http_callbacks cb = {(__bridge void *)x, on_response, on_data, on_body, on_progress};
         bn_http_result res;
         NSDate *hopStart = [NSDate date];
         int rc = bitten_http_perform(&r, &cb, &res);
         free(hv);
+        [stream close];
         if (x->file) fclose(x->file);
         [_metrics->_transactions addObject:BNTransactionMetrics(req, x->httpResponse ?: x->response, hopStart, &res)];
         if (rc < 0) {
@@ -537,6 +581,7 @@ NSString *BNDefaultUserAgent(void) {
             [nr setValue:nil forHTTPHeaderField:@"Content-Length"];
             _uploadData = nil;
             _uploadFile = nil;
+            _uploadStreamed = NO;
         }
         if (![next.host isEqual:url.host]) [nr setValue:nil forHTTPHeaderField:@"Authorization"];
         [nr setValue:nil forHTTPHeaderField:@"Cookie"];

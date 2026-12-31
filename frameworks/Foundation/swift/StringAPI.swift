@@ -5,6 +5,7 @@
 
 extension String {
   public typealias CompareOptions = NSString.CompareOptions
+  public typealias EnumerationOptions = NSString.EnumerationOptions
 
   public struct Encoding: RawRepresentable, Hashable, Sendable, CustomStringConvertible {
     public var rawValue: UInt
@@ -606,6 +607,15 @@ extension NSObject: CVarArg {
 extension String: CVarArg {
   public var _cVarArgEncoding: [Int] { return (self as NSString)._cVarArgEncoding }
 }
+extension Array: CVarArg {
+  public var _cVarArgEncoding: [Int] { return (self as NSArray)._cVarArgEncoding }
+}
+extension Dictionary: CVarArg {
+  public var _cVarArgEncoding: [Int] { return (self as NSDictionary)._cVarArgEncoding }
+}
+extension Set: CVarArg {
+  public var _cVarArgEncoding: [Int] { return (self as NSSet)._cVarArgEncoding }
+}
 extension Substring: CVarArg {
   public var _cVarArgEncoding: [Int] { return String(self)._cVarArgEncoding }
 }
@@ -661,29 +671,6 @@ extension StringProtocol where Index == String.Index {
   }
 }
 
-/// A transform applyingTransform(_:reverse:) knows by name (ICU's).
-public struct StringTransform: Equatable, Hashable, RawRepresentable, Sendable {
-  public let rawValue: String
-  public init(_ rawValue: String) { self.rawValue = rawValue }
-  public init(rawValue: String) { self.rawValue = rawValue }
-  public static let toLatin = StringTransform("Any-Latin")
-  public static let latinToKatakana = StringTransform("Latin-Katakana")
-  public static let latinToHiragana = StringTransform("Latin-Hiragana")
-  public static let hiraganaToKatakana = StringTransform("Hiragana-Katakana")
-  public static let mandarinToLatin = StringTransform("Han-Latin")
-  public static let latinToHangul = StringTransform("Latin-Hangul")
-  public static let latinToArabic = StringTransform("Latin-Arabic")
-  public static let latinToHebrew = StringTransform("Latin-Hebrew")
-  public static let latinToThai = StringTransform("Latin-Thai")
-  public static let latinToCyrillic = StringTransform("Latin-Cyrillic")
-  public static let latinToGreek = StringTransform("Latin-Greek")
-  public static let toXMLHex = StringTransform("Any-Hex/XML")
-  public static let toUnicodeName = StringTransform("Any-Name")
-  public static let fullwidthToHalfwidth = StringTransform("Fullwidth-Halfwidth")
-  public static let stripCombiningMarks = StringTransform("Strip Combining Marks")
-  public static let stripDiacritics = StringTransform("Strip Diacritics")
-}
-
 extension StringProtocol {
   public func cString(using encoding: String.Encoding) -> [CChar]? {
     guard let data = self.data(using: encoding) else { return nil }
@@ -702,7 +689,7 @@ extension StringProtocol {
   /// The string transformed; nil for a transform that does not exist, or not
   /// in that direction.
   public func applyingTransform(_ transform: StringTransform, reverse: Bool) -> String? {
-    return (String(self) as NSString).applyingTransform(transform.rawValue, reverse: reverse)
+    return (String(self) as NSString).applyingTransform(transform, reverse: reverse)
   }
 }
 
@@ -715,4 +702,57 @@ public func _bnNormalize(_ s: UnsafePointer<CChar>, _ form: Int32) -> UnsafeMuta
 
 public func NSLog(_ format: String, _ args: CVarArg...) {
   withVaList(args) { NSLogv(format, $0) }
+}
+
+extension StringProtocol {
+  internal func _nsRange<R: RangeExpression>(_ range: R) -> NSRange where R.Bound == String.Index { return NSRange(range, in: self) }
+  internal func _index(_ offset: Int) -> String.Index { return String.Index(utf16Offset: offset, in: self) }
+
+  /// Calls the body with each piece (lines, words, sentences or composed
+  /// characters, as the options say) of the range.
+  public func enumerateSubstrings<R: RangeExpression>(
+    in range: R, options opts: String.EnumerationOptions = [],
+    _ body: @escaping (_ substring: String?, _ substringRange: Range<String.Index>, _ enclosingRange: Range<String.Index>,
+                       inout Bool) -> Void) where R.Bound == String.Index {
+    (String(self) as NSString).enumerateSubstrings(in: _nsRange(range), options: opts) { text, inner, outer, stop in
+      var stops = false
+      body(text, self._index(inner.location)..<self._index(inner.location + inner.length),
+           self._index(outer.location)..<self._index(outer.location + outer.length), &stops)
+      if stops { stop.pointee = true }
+    }
+  }
+
+  /// Where the lines a range touches begin, end, and end before their
+  /// terminator.
+  public func getLineStart<R: RangeExpression>(_ start: UnsafeMutablePointer<String.Index>, end: UnsafeMutablePointer<String.Index>,
+                                               contentsEnd: UnsafeMutablePointer<String.Index>, for range: R)
+    where R.Bound == String.Index {
+    var a = 0, b = 0, c = 0
+    (String(self) as NSString).getLineStart(&a, end: &b, contentsEnd: &c, for: _nsRange(range))
+    (start.pointee, end.pointee, contentsEnd.pointee) = (_index(a), _index(b), _index(c))
+  }
+  public func getParagraphStart<R: RangeExpression>(_ start: UnsafeMutablePointer<String.Index>, end: UnsafeMutablePointer<String.Index>,
+                                                    contentsEnd: UnsafeMutablePointer<String.Index>, for range: R)
+    where R.Bound == String.Index {
+    var a = 0, b = 0, c = 0
+    (String(self) as NSString).getParagraphStart(&a, end: &b, contentsEnd: &c, for: _nsRange(range))
+    (start.pointee, end.pointee, contentsEnd.pointee) = (_index(a), _index(b), _index(c))
+  }
+
+  public var hash: Int { return Int(bitPattern: UInt((String(self) as NSString).hash)) }
+
+  public func canBeConverted(to encoding: String.Encoding) -> Bool {
+    return (String(self) as NSString).canBeConverted(toEncoding: encoding.rawValue)
+  }
+
+  public func rangeOfComposedCharacterSequence(at anIndex: String.Index) -> Range<String.Index> {
+    let r = (String(self) as NSString).rangeOfComposedCharacterSequence(at: anIndex.utf16Offset(in: self))
+    return _index(r.location)..<_index(r.location + r.length)
+  }
+  public func rangeOfComposedCharacterSequences<R: RangeExpression>(for range: R) -> Range<String.Index> where R.Bound == String.Index {
+    let r = (String(self) as NSString).rangeOfComposedCharacterSequences(for: _nsRange(range))
+    return _index(r.location)..<_index(r.location + r.length)
+  }
+
+  public func appending<T: StringProtocol>(_ aString: T) -> String { return String(self) + String(aString) }
 }

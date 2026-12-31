@@ -85,6 +85,15 @@ public struct KeyPathComparator<Compared>: SortComparator {
   }
 }
 
+extension KeyPathComparator {
+  public init<Value, C: SortComparator>(_ keyPath: KeyPath<Compared, Value>, comparator: C) where C.Compared == Value {
+    self.init(keyPath, comparator: comparator, order: comparator.order)
+  }
+  public init<Value, C: SortComparator>(_ keyPath: KeyPath<Compared, Value?>, comparator: C) where C.Compared == Value {
+    self.init(keyPath, comparator: comparator, order: comparator.order)
+  }
+}
+
 extension Sequence {
   public func sorted<C: SortComparator>(using comparator: C) -> [Element] where C.Compared == Element {
     return sorted { comparator.compare($0, $1) == .orderedAscending }
@@ -216,6 +225,10 @@ extension String {
   }
 }
 
+extension SortComparator where Self == String.Comparator {
+  @_disfavoredOverload public static var localizedStandard: String.Comparator { return String.Comparator(.localizedStandard) }
+  @_disfavoredOverload public static var localized: String.Comparator { return String.Comparator(.localized) }
+}
 extension SortComparator where Self == String.StandardComparator {
   public static var localizedStandard: String.StandardComparator { return .localizedStandard }
   public static var localized: String.StandardComparator { return .localized }

@@ -58,16 +58,6 @@ public struct PresentationIntent: Hashable, Codable, CustomDebugStringConvertibl
   public var debugDescription: String { return components.map { $0.debugDescription }.joined(separator: ", ") }
 }
 
-extension AttributeScopes.FoundationAttributes {
-  public enum PresentationIntentAttribute: AttributedStringKey {
-    public typealias Value = PresentationIntent
-    public static var name: String { return "NSPresentationIntent" }
-  }
-  public enum ImageURLAttribute: AttributedStringKey {
-    public typealias Value = URL
-    public static var name: String { return "NSImageURL" }
-  }
-}
 extension AttributedString {
   public struct MarkdownParsingOptions: Hashable, Sendable {
     public enum InterpretedSyntax: Hashable, Sendable {

@@ -471,21 +471,22 @@ private struct _PlistUnkeyedDecoder: UnkeyedDecodingContainer {
   var codingPath: [CodingKey] { return decoder.codingPath }
   var count: Int? { return array.count }
   var isAtEnd: Bool { return currentIndex >= array.count }
-  mutating func next() throws -> _PlistDecoder {
+  /// Reads the next item, which stays the next one when that fails.
+  mutating func next<R>(_ read: (_PlistDecoder) throws -> R) throws -> R {
     guard !isAtEnd else {
       throw DecodingError.valueNotFound(Any.self, .init(codingPath: codingPath, debugDescription: "Unkeyed container is at end."))
     }
-    let d = decoder.child(array[currentIndex], codingPath + [_PlistIndexKey(currentIndex)])
+    let value = try read(decoder.child(array[currentIndex], codingPath + [_PlistIndexKey(currentIndex)]))
     currentIndex += 1
-    return d
+    return value
   }
   mutating func decodeNil() throws -> Bool { return false }
-  mutating func decode<T: Decodable>(_ type: T.Type) throws -> T { return try next().unbox(type) }
+  mutating func decode<T: Decodable>(_ type: T.Type) throws -> T { return try next { try $0.unbox(type) } }
   mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) throws -> KeyedDecodingContainer<NestedKey> {
-    return try next().container(keyedBy: type)
+    return try next { try $0.container(keyedBy: type) }
   }
-  mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer { return try next().unkeyedContainer() }
-  mutating func superDecoder() throws -> Decoder { return try next() }
+  mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer { return try next { try $0.unkeyedContainer() } }
+  mutating func superDecoder() throws -> Decoder { return try next { $0 } }
 }
 
 private struct _PlistSingleDecoder: SingleValueDecodingContainer {
