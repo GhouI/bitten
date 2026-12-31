@@ -1,6 +1,6 @@
-// DispatchQueue as a Combine Scheduler (Apple declares it in Combine):
-// times are DispatchTimes, strides nanoseconds.
-import Dispatch
+// DispatchQueue as a Combine Scheduler: times are DispatchTimes, strides
+// nanoseconds.
+import Combine
 
 extension DispatchQueue: Scheduler {
   public struct SchedulerTimeType: Strideable, Codable, Hashable {
@@ -101,32 +101,10 @@ extension DispatchQueue: Scheduler {
   /// Repeats every interval from `date` until cancelled.
   public func schedule(after date: SchedulerTimeType, interval: SchedulerTimeType.Stride, tolerance: SchedulerTimeType.Stride,
                        options: SchedulerOptions?, _ action: @escaping () -> Void) -> Cancellable {
-    let state = _RepeatState()
-    func arm(_ at: SchedulerTimeType) {
-      asyncAfter(deadline: at.dispatchTime, qos: options?.qos ?? .unspecified, flags: options?.flags ?? []) {
-        if state.isCancelled { return }
-        action()
-        if !state.isCancelled { arm(at.advanced(by: interval)) }
-      }
-    }
-    arm(date)
-    return AnyCancellable { state.cancel() }
+    let timer = DispatchSource.makeTimerSource(queue: self)
+    timer.schedule(deadline: date.dispatchTime, repeating: interval.timeInterval, leeway: tolerance.timeInterval)
+    timer.setEventHandler(qos: options?.qos ?? .unspecified, flags: options?.flags ?? [], handler: action)
+    timer.resume()
+    return AnyCancellable { timer.cancel() }
   }
-}
-
-// Combine is built below Foundation, so this lock uses Dispatch.
-final class _CombineMutex: @unchecked Sendable {
-  private let semaphore = DispatchSemaphore(value: 1)
-  func withLock<T>(_ work: () -> T) -> T {
-    semaphore.wait()
-    defer { semaphore.signal() }
-    return work()
-  }
-}
-
-private final class _RepeatState: @unchecked Sendable {
-  private let mutex = _CombineMutex()
-  private var cancelled = false
-  var isCancelled: Bool { mutex.withLock { cancelled } }
-  func cancel() { mutex.withLock { cancelled = true } }
 }

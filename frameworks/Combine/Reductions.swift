@@ -268,3 +268,8 @@ extension Publishers {
 
   // MARK: - passing through, with side effects
 }
+
+// Equal when their parts are.
+extension Publishers.Count: Equatable where Upstream: Equatable {}
+extension Publishers.Contains: Equatable where Upstream: Equatable {}
+extension Publishers.ReplaceEmpty: Equatable where Upstream: Equatable, Upstream.Output: Equatable {}

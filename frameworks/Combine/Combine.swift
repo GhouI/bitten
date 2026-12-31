@@ -54,6 +54,39 @@ internal final class _CombineLock {
   }
 }
 
+@_silgen_name("pthread_mutexattr_init") private func _pthread_mutexattr_init(_ a: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutexattr_settype") private func _pthread_mutexattr_settype(_ a: UnsafeMutableRawPointer, _ type: Int32) -> Int32
+@_silgen_name("pthread_mutexattr_destroy") private func _pthread_mutexattr_destroy(_ a: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_init") private func _pthread_mutex_init(_ m: UnsafeMutableRawPointer, _ a: UnsafeRawPointer?) -> Int32
+@_silgen_name("pthread_mutex_destroy") private func _pthread_mutex_destroy(_ m: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_lock") private func _pthread_mutex_lock(_ m: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_trylock") private func _pthread_mutex_trylock(_ m: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("pthread_mutex_unlock") private func _pthread_mutex_unlock(_ m: UnsafeMutableRawPointer) -> Int32
+
+/// Held while an operator with several upstreams calls its downstream, so
+/// that two threads never run it at once. The thread that holds it may take
+/// it again: a sink may send to one of the upstreams.
+internal final class _Turn {
+  private let mutex = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 8)
+  init() {
+    let recursive: Int32 = 2
+    let attributes = UnsafeMutableRawPointer.allocate(byteCount: 16, alignment: 8)
+    _ = _pthread_mutexattr_init(attributes)
+    _ = _pthread_mutexattr_settype(attributes, recursive)
+    _ = _pthread_mutex_init(mutex, attributes)
+    _ = _pthread_mutexattr_destroy(attributes)
+    attributes.deallocate()
+  }
+  deinit {
+    _ = _pthread_mutex_destroy(mutex)
+    mutex.deallocate()
+  }
+  func take() { _ = _pthread_mutex_lock(mutex) }
+  /// False when another thread has it.
+  func takeIfFree() -> Bool { return _pthread_mutex_trylock(mutex) == 0 }
+  func end() { _ = _pthread_mutex_unlock(mutex) }
+}
+
 public struct CombineIdentifier: Hashable, CustomStringConvertible {
   private let value: UInt64
   nonisolated(unsafe) private static var next: UInt64 = 0
@@ -207,120 +240,6 @@ public final class AnyCancellable: Cancellable, Hashable {
   public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
-// ---- a subject used by the concrete publishers below ----------------------------------
-
-/// Fans values out to its current subscribers. Subscribers get unlimited
-/// demand semantics: Combine's demand is honoured only by `Sink`-style
-/// subscribers here, which ask for unlimited.
-final class _Broadcast<Output, Failure: Error> {
-  private final class Conduit: Subscription {
-    weak var owner: _Broadcast?
-    let send: (Output) -> Void
-    let complete: (Subscribers.Completion<Failure>) -> Void
-    var cancelled = false
-    init(owner: _Broadcast, send: @escaping (Output) -> Void,
-         complete: @escaping (Subscribers.Completion<Failure>) -> Void) {
-      self.owner = owner
-      self.send = send
-      self.complete = complete
-    }
-    func request(_ demand: Subscribers.Demand) {}
-    func cancel() { owner?.remove(self) }
-  }
-  private let lock = _CombineLock()
-  private var conduits: [Conduit] = []
-  private var completion: Subscribers.Completion<Failure>?
-
-  func subscribe<S: Subscriber>(_ subscriber: S) where S.Input == Output, S.Failure == Failure {
-    let c = Conduit(owner: self, send: { _ = subscriber.receive($0) },
-                    complete: { subscriber.receive(completion: $0) })
-    let done: Subscribers.Completion<Failure>? = lock.withLock {
-      if let d = completion { return d }
-      conduits.append(c)
-      return nil
-    }
-    if let done {
-      subscriber.receive(subscription: c)
-      subscriber.receive(completion: done)
-      return
-    }
-    subscriber.receive(subscription: c)
-  }
-  func subscribe<S: Subscriber>(_ subscriber: S, initial: () -> Output) where S.Input == Output, S.Failure == Failure {
-    let c = Conduit(owner: self, send: { _ = subscriber.receive($0) },
-                    complete: { subscriber.receive(completion: $0) })
-    let (done, value): (Subscribers.Completion<Failure>?, Output?) = lock.withLock {
-      if let d = completion { return (d, nil) }
-      conduits.append(c)
-      return (nil, initial())
-    }
-    if let done {
-      subscriber.receive(subscription: c)
-      subscriber.receive(completion: done)
-      return
-    }
-    subscriber.receive(subscription: c)
-    let active = lock.withLock { !c.cancelled && completion == nil }
-    if active, let v = value { _ = subscriber.receive(v) }
-  }
-  func send(_ value: Output) {
-    let snapshot: [Conduit] = lock.withLock {
-      guard completion == nil else { return [] }
-      return conduits
-    }
-    for c in snapshot { c.send(value) }
-  }
-  func send(completion: Subscribers.Completion<Failure>) {
-    let all: [Conduit] = lock.withLock {
-      guard self.completion == nil else { return [] }
-      self.completion = completion
-      let prev = conduits
-      conduits = []
-      return prev
-    }
-    for c in all { c.complete(completion) }
-  }
-  private func remove(_ c: Conduit) {
-    lock.withLock {
-      c.cancelled = true
-      conduits.removeAll { $0 === c }
-    }
-  }
-}
-
-// ---- subjects --------------------------------------------------------------------------
-
-public final class PassthroughSubject<Output, Failure: Error>: Subject {
-  private let hub = _Broadcast<Output, Failure>()
-  public init() {}
-  public func send(_ input: Output) { hub.send(input) }
-  public func send(completion: Subscribers.Completion<Failure>) { hub.send(completion: completion) }
-  public func send(subscription: Subscription) { subscription.request(.unlimited) }
-  public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, Failure == S.Failure {
-    hub.subscribe(subscriber)
-  }
-}
-
-public final class CurrentValueSubject<Output, Failure: Error>: Subject {
-  private let hub = _Broadcast<Output, Failure>()
-  private let valueLock = _CombineLock()
-  private var _value: Output
-  public var value: Output {
-    get { return valueLock.withLock { _value } }
-    set {
-      valueLock.withLock { _value = newValue }
-      hub.send(newValue)
-    }
-  }
-  public init(_ value: Output) { self._value = value }
-  public func send(_ input: Output) { value = input }
-  public func send(completion: Subscribers.Completion<Failure>) { hub.send(completion: completion) }
-  public func send(subscription: Subscription) { subscription.request(.unlimited) }
-  public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, Failure == S.Failure {
-    hub.subscribe(subscriber, initial: { self.value })
-  }
-}
-
 // ---- sink and assign -------------------------------------------------------------------
 
 extension Publisher {
@@ -347,47 +266,7 @@ extension Publisher where Self.Failure == Never {
   }
 }
 
-// ---- type erasure ------------------------------------------------------------------------
-
-@frozen public struct AnyPublisher<Output, Failure: Error>: Publisher, CustomStringConvertible {
-  @usableFromInline internal let box: (AnySubscriberBox<Output, Failure>) -> Void
-  public init<P: Publisher>(_ publisher: P) where Output == P.Output, Failure == P.Failure {
-    box = { publisher.receive(subscriber: $0) }
-  }
-  public var description: String { return "AnyPublisher" }
-  public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, Failure == S.Failure {
-    box(AnySubscriberBox(subscriber))
-  }
-}
-public final class AnySubscriberBox<Input, Failure: Error>: Subscriber {
-  private let onSubscription: (Subscription) -> Void
-  private let onValue: (Input) -> Subscribers.Demand
-  private let onCompletion: (Subscribers.Completion<Failure>) -> Void
-  init<S: Subscriber>(_ s: S) where S.Input == Input, S.Failure == Failure {
-    onSubscription = { s.receive(subscription: $0) }
-    onValue = { s.receive($0) }
-    onCompletion = { s.receive(completion: $0) }
-  }
-  public func receive(subscription: Subscription) { onSubscription(subscription) }
-  public func receive(_ input: Input) -> Subscribers.Demand { return onValue(input) }
-  public func receive(completion: Subscribers.Completion<Failure>) { onCompletion(completion) }
-}
-extension Publisher {
-  public func eraseToAnyPublisher() -> AnyPublisher<Self.Output, Self.Failure> { return AnyPublisher(self) }
-}
-
-// ---- simple publishers ----------------------------------------------------------------------
-
-public struct Just<Output>: Publisher {
-  public typealias Failure = Never
-  public let output: Output
-  public init(_ output: Output) { self.output = output }
-  public func receive<S: Subscriber>(subscriber: S) where Output == S.Input, S.Failure == Never {
-    let subject = CurrentValueSubject<Output, Never>(output)
-    subject.receive(subscriber: subscriber)
-    subject.send(completion: .finished)
-  }
-}
+// ---- operators ---------------------------------------------------------------------------
 
 public enum Publishers {}
 
@@ -414,10 +293,19 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   private var _onCancel: (() -> Void)?
   /// Called with each demand the downstream asks for.
   var onRequest: ((Subscribers.Demand) -> Void)?
-  init(_ downstream: Downstream,
+  /// Whether upstream gives everything it has, whatever the downstream asks
+  /// for: this then counts what the downstream still wants.
+  let wantsAll: Bool
+  private var demand: Subscribers.Demand = .none
+  /// Upstream has given its subscription, or ended without one.
+  private var started = false
+  /// An end that came before that: the downstream gets it after its subscription.
+  private var earlyEnd: Subscribers.Completion<Downstream.Failure>?
+  init(_ downstream: Downstream, wantsAll: Bool = false,
        value: @escaping (Input, _OperatorSubscription) -> Subscribers.Demand,
        completion: @escaping (Subscribers.Completion<UpstreamFailure>, _OperatorSubscription) -> Void) {
     self._downstream = downstream
+    self.wantsAll = wantsAll
     onValue = value
     onCompletion = completion
   }
@@ -425,16 +313,24 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
 
   // as the upstream's subscriber
   func receive(subscription: Subscription) {
-    let d: Downstream? = lock.withLock {
-      guard _downstream != nil, _upstream == nil else { return nil }
+    let (d, early): (Downstream?, Subscribers.Completion<Downstream.Failure>?) = lock.withLock {
+      guard _downstream != nil, _upstream == nil else { return (nil, nil) }
+      started = true
+      if let earlyEnd { return (nil, earlyEnd) }
       _upstream = subscription
-      return _downstream
+      return (_downstream, nil)
+    }
+    if let early {
+      subscription.cancel()
+      downstream?.receive(subscription: Subscriptions.empty)
+      return finish(early)
     }
     guard let d else {
       subscription.cancel()
       return
     }
     d.receive(subscription: self)
+    if wantsAll { subscription.request(.unlimited) }
   }
   func receive(_ input: Input) -> Subscribers.Demand {
     guard isActive else { return .none }
@@ -443,6 +339,7 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   func receive(completion: Subscribers.Completion<UpstreamFailure>) {
     let active: Bool = lock.withLock {
       guard _downstream != nil else { return false }
+      started = true
       _upstream = nil
       return true
     }
@@ -450,22 +347,13 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
     onCompletion(completion, self)
   }
 
-  /// Replaces the active upstream subscription (used by `Catch`) while keeping
-  /// the same downstream subscription alive.
-  func replaceUpstream(_ subscription: Subscription) -> Bool {
-    let accepted: Bool = lock.withLock {
-      guard _downstream != nil else { return false }
-      _upstream = subscription
-      return true
-    }
-    if !accepted { subscription.cancel() }
-    return accepted
-  }
-
   // as the downstream's subscription
   func request(_ demand: Subscribers.Demand) {
     onRequest?(demand)
-    let u = lock.withLock { _upstream }
+    let u: Subscription? = lock.withLock {
+      if wantsAll { self.demand += demand }
+      return wantsAll ? nil : _upstream
+    }
     u?.request(demand)
   }
   func cancel() {
@@ -484,13 +372,32 @@ final class _OperatorSubscription<Input, UpstreamFailure: Error, Downstream: Sub
   // for the operators
   @discardableResult
   func emit(_ value: Downstream.Input) -> Subscribers.Demand {
-    let d = lock.withLock { _downstream }
-    return d?.receive(value) ?? .none
+    let d: Downstream? = lock.withLock {
+      if wantsAll {
+        guard demand > .none else { return nil }
+        demand -= 1
+      }
+      return _downstream
+    }
+    guard let d else { return .none }
+    let more = d.receive(value)
+    if wantsAll && more > .none { lock.withLock { demand += more } }
+    return more
+  }
+  /// Gives a value some time after it came: what more the downstream wants
+  /// is asked of upstream now.
+  func emitLater(_ value: Downstream.Input) {
+    let more = emit(value)
+    if !wantsAll && more > .none { request(more) }
   }
   /// Ends the downstream: upstream (if still going) is cancelled.
   func finish(_ completion: Subscribers.Completion<Downstream.Failure>) {
     let (d, u, c): (Downstream?, Subscription?, (() -> Void)?) = lock.withLock {
       guard let prevD = _downstream else { return (nil, nil, nil) }
+      guard started else {
+        if earlyEnd == nil { earlyEnd = completion }
+        return (nil, nil, nil)
+      }
       let prevU = _upstream
       let prevC = _onCancel
       _upstream = nil
@@ -562,21 +469,10 @@ extension Publishers {
       upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
         subscriber,
         value: { v, op in
-          sched.schedule(options: opts) { [weak op] in op?.emit(v) }
+          sched.schedule(options: opts) { [weak op] in op?.emitLater(v) }
           return .none
         },
         completion: { c, op in sched.schedule(options: opts) { op.finish(c) } }))
-    }
-  }
-
-  public struct MergeMany<Upstream: Publisher>: Publisher {
-    public typealias Output = Upstream.Output
-    public typealias Failure = Upstream.Failure
-    public let publishers: [Upstream]
-    public init(_ upstream: Upstream...) { publishers = upstream }
-    public init<S: Swift.Sequence>(_ upstream: S) where Upstream == S.Element { publishers = Array(upstream) }
-    public func receive<S: Subscriber>(subscriber: S) where Upstream.Failure == S.Failure, Upstream.Output == S.Input {
-      _Merger<Output, Failure, S>(subscriber, count: publishers.count).start(publishers)
     }
   }
 
@@ -760,7 +656,7 @@ public struct ImmediateScheduler: Scheduler {
 public final class ObservableObjectPublisher: Publisher {
   public typealias Output = Void
   public typealias Failure = Never
-  private let hub = _Broadcast<Void, Never>()
+  private let hub = _Broadcast<Void, Never>(countsDemand: false)
   public init() {}
   public func receive<S: Subscriber>(subscriber: S) where S.Input == Void, S.Failure == Never {
     hub.subscribe(subscriber)
@@ -808,18 +704,23 @@ public struct Published<Value> {
   /// enclosing-instance accessors can update both.
   final class Box {
     private let lock = _CombineLock()
-    private var _value: Value
+    private let cell: _Cell<Value>
+    /// Subscribers hear of a new value before the property has it.
     var value: Value {
-      get { return lock.withLock { _value } }
+      get { return cell.value }
       set {
-        lock.withLock { _value = newValue }
         hub.send(newValue)
+        cell.value = newValue
       }
     }
     let hub = _Broadcast<Value, Never>()
     private var retained: [AnyCancellable] = []
     private var willChange: (() -> Void)?
-    init(_ value: Value) { self._value = value }
+    init(_ value: Value) {
+      let cell = _Cell(value)
+      self.cell = cell
+      hub.current = { cell.value }
+    }
     func retain(_ c: AnyCancellable) { lock.withLock { retained.append(c) } }
     func bindWillChange<EnclosingSelf: AnyObject>(_ object: EnclosingSelf) {
       guard let observable = object as? any ObservableObject else { return }
@@ -854,7 +755,7 @@ public struct Published<Value> {
     let subject: Box
     init(_ box: Box) { subject = box }
     public func receive<S: Subscriber>(subscriber: S) where Value == S.Input, S.Failure == Never {
-      subject.hub.subscribe(subscriber, initial: { self.subject.value })
+      subject.hub.subscribe(subscriber)
     }
   }
 
@@ -911,3 +812,6 @@ private let _debugPublished = _bn_getenv("BITTEN_OBSERVATION_DEBUG") != nil
 private func _sendWillChange<T: ObservableObject>(_ object: T) {
   if let p = object.objectWillChange as? ObservableObjectPublisher { p.send() }
 }
+
+// Equal when their parts are.
+extension Publishers.Drop: Equatable where Upstream: Equatable {}

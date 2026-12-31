@@ -86,6 +86,9 @@ extension Sequence {
     return EnumeratedSequence(_base: self)
   }
 
+  @inlinable public __consuming func dropFirst(_ k: Int = 1) -> DropFirstSequence<Self> {
+    return DropFirstSequence(self, dropping: k)
+  }
   @inlinable public __consuming func prefix(_ maxLength: Int) -> PrefixSequence<Self> {
     return PrefixSequence(self, maxLength: maxLength)
   }
@@ -157,6 +160,32 @@ extension EnumeratedSequence.Iterator: IteratorProtocol, Sequence {
 extension EnumeratedSequence: Sequence {
   @inlinable public __consuming func makeIterator() -> Iterator {
     return Iterator(_base: _base.makeIterator())
+  }
+}
+
+// ---- DropFirstSequence -----------------------------------------------------------
+
+@frozen public struct DropFirstSequence<Base: Sequence> {
+  @usableFromInline internal let _base: Base
+  @usableFromInline internal let _limit: Int
+  @inlinable public init(_ base: Base, dropping limit: Int) {
+    _precondition(limit >= 0, "Can't drop a negative number of elements from a sequence")
+    _base = base
+    _limit = limit
+  }
+}
+extension DropFirstSequence: Sequence {
+  public typealias Element = Base.Element
+  public typealias Iterator = Base.Iterator
+  public typealias SubSequence = AnySequence<Element>
+  @inlinable public __consuming func makeIterator() -> Iterator {
+    var it = _base.makeIterator()
+    var dropped = 0
+    while dropped < _limit, it.next() != nil { dropped &+= 1 }
+    return it
+  }
+  @inlinable public __consuming func dropFirst(_ k: Int) -> DropFirstSequence<Base> {
+    return DropFirstSequence(_base, dropping: _limit + k)
   }
 }
 

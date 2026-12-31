@@ -29,7 +29,6 @@ extension Publisher {
   public func prefix(while predicate: @escaping (Output) -> Bool) -> Publishers.PrefixWhile<Self> {
     return Publishers.PrefixWhile(upstream: self, predicate: predicate)
   }
-  public func first() -> Publishers.Output<Self> { return prefix(1) }
   public func first(where predicate: @escaping (Output) -> Bool) -> Publishers.FirstWhere<Self> {
     return Publishers.FirstWhere(upstream: self, predicate: predicate)
   }
@@ -56,19 +55,6 @@ extension Publisher {
                                    receiveCompletion: receiveCompletion, receiveCancel: receiveCancel,
                                    receiveRequest: receiveRequest)
   }
-  public func merge<P: Publisher>(with other: P) -> Publishers.Merge<Self, P> where P.Output == Output, P.Failure == Failure {
-    return Publishers.Merge(self, other)
-  }
-  public func combineLatest<P: Publisher>(_ other: P) -> Publishers.CombineLatest<Self, P> where P.Failure == Failure {
-    return Publishers.CombineLatest(self, other)
-  }
-  public func combineLatest<P: Publisher, T>(_ other: P, _ transform: @escaping (Output, P.Output) -> T)
-    -> Publishers.Map<Publishers.CombineLatest<Self, P>, T> where P.Failure == Failure {
-    return Publishers.CombineLatest(self, other).map(transform)
-  }
-  public func zip<P: Publisher>(_ other: P) -> Publishers.Zip<Self, P> where P.Failure == Failure {
-    return Publishers.Zip(self, other)
-  }
   public func flatMap<T, P: Publisher>(maxPublishers: Subscribers.Demand = .unlimited, _ transform: @escaping (Output) -> P)
     -> Publishers.FlatMap<P, Self> where T == P.Output, Failure == P.Failure {
     return Publishers.FlatMap(upstream: self, maxPublishers: maxPublishers, transform: transform)
@@ -87,7 +73,6 @@ extension Publisher {
     return Publishers.Throttle(upstream: self, interval: interval, scheduler: scheduler, latest: latest)
   }
   public func share() -> Publishers.Share<Self> { return Publishers.Share(upstream: self) }
-  public func ignoreOutput() -> Publishers.Filter<Self> { return filter { _ in false } }
 }
 
 extension Publisher where Output: Equatable {
@@ -242,37 +227,6 @@ extension Publisher {
   }
   public func subscribe<S: Subject>(_ subject: S) -> AnyCancellable where Output == S.Output, Failure == S.Failure {
     return sink(receiveCompletion: { subject.send(completion: $0) }, receiveValue: { subject.send($0) })
-  }
-}
-
-extension Publisher {
-  /// Three and four at a time: the latest of each, once all have one.
-  public func combineLatest<P: Publisher, Q: Publisher>(_ p: P, _ q: Q) -> AnyPublisher<(Output, P.Output, Q.Output), Failure>
-  where P.Failure == Failure, Q.Failure == Failure {
-    return combineLatest(p).combineLatest(q).map { ($0.0.0, $0.0.1, $0.1) }.eraseToAnyPublisher()
-  }
-  public func combineLatest<P: Publisher, Q: Publisher, T>(_ p: P, _ q: Q, _ transform: @escaping (Output, P.Output, Q.Output) -> T)
-    -> AnyPublisher<T, Failure> where P.Failure == Failure, Q.Failure == Failure {
-    return combineLatest(p, q).map { transform($0.0, $0.1, $0.2) }.eraseToAnyPublisher()
-  }
-  public func combineLatest<P: Publisher, Q: Publisher, R: Publisher>(_ p: P, _ q: Q, _ r: R)
-    -> AnyPublisher<(Output, P.Output, Q.Output, R.Output), Failure>
-  where P.Failure == Failure, Q.Failure == Failure, R.Failure == Failure {
-    return combineLatest(p).combineLatest(q.combineLatest(r)).map { ($0.0.0, $0.0.1, $0.1.0, $0.1.1) }.eraseToAnyPublisher()
-  }
-  /// Three and four at a time: values paired by position.
-  public func zip<P: Publisher, Q: Publisher>(_ p: P, _ q: Q) -> AnyPublisher<(Output, P.Output, Q.Output), Failure>
-  where P.Failure == Failure, Q.Failure == Failure {
-    return zip(p).zip(q).map { ($0.0.0, $0.0.1, $0.1) }.eraseToAnyPublisher()
-  }
-  public func zip<P: Publisher, Q: Publisher, T>(_ p: P, _ q: Q, _ transform: @escaping (Output, P.Output, Q.Output) -> T)
-    -> AnyPublisher<T, Failure> where P.Failure == Failure, Q.Failure == Failure {
-    return zip(p, q).map { transform($0.0, $0.1, $0.2) }.eraseToAnyPublisher()
-  }
-  public func zip<P: Publisher, Q: Publisher, R: Publisher>(_ p: P, _ q: Q, _ r: R)
-    -> AnyPublisher<(Output, P.Output, Q.Output, R.Output), Failure>
-  where P.Failure == Failure, Q.Failure == Failure, R.Failure == Failure {
-    return zip(p).zip(q.zip(r)).map { ($0.0.0, $0.0.1, $0.1.0, $0.1.1) }.eraseToAnyPublisher()
   }
 }
 

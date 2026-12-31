@@ -17,9 +17,11 @@ extension Publishers {
     public func receive<S: Subscriber>(subscriber: S) where S.Input == Output, S.Failure == Failure {
       let chain = _Chain<Output, Failure, S>(subscriber)
       let second = suffix
-      chain.next = { chain.attach(second) }
       subscriber.receive(subscription: chain)
-      chain.attach(prefix)
+      chain.attach(prefix) { c in
+        if case .failure = c { return chain.finish(c) }
+        chain.attach(second) { chain.finish($0) }
+      }
     }
   }
 
@@ -38,16 +40,15 @@ extension Publishers {
       let chain = _Chain<Output, Failure, S>(subscriber)
       let source = upstream
       var left = retries
-      chain.onFailure = { _ in
-        if let l = left {
-          if l <= 0 { return false }
-          left = l - 1
+      func attempt() {
+        chain.attach(source) { c in
+          guard case .failure = c, left.map({ $0 > 0 }) ?? true else { return chain.finish(c) }
+          left = left.map { $0 - 1 }
+          attempt()
         }
-        chain.attach(source)
-        return true
       }
       subscriber.receive(subscription: chain)
-      chain.attach(source)
+      attempt()
     }
   }
 
@@ -179,7 +180,16 @@ extension Publishers {
     public typealias Failure = Upstream.Failure
     public let upstream: Upstream
     public let createSubject: () -> SubjectType
-    private lazy var subject: SubjectType = createSubject()
+    private let lock = _CombineLock()
+    private var made: SubjectType?
+    private var subject: SubjectType {
+      if let s = lock.withLock({ made }) { return s }
+      let new = createSubject()
+      return lock.withLock {
+        if made == nil { made = new }
+        return made!
+      }
+    }
     public init(upstream: Upstream, createSubject: @escaping () -> SubjectType) {
       self.upstream = upstream
       self.createSubject = createSubject
@@ -209,69 +219,81 @@ extension Publishers.Sequence: _PrintLabel { var _printLabel: String { return "\
 
 // MARK: - subscriptions the operators above share
 
-/// One downstream fed by upstreams in turn (concatenation, retries): the
-/// downstream's outstanding demand is asked of each new upstream.
+/// One downstream fed by upstreams in turn (concatenation, retries, catch):
+/// what the downstream still wants is asked of each new upstream.
 final class _Chain<Output, Failure: Error, Downstream: Subscriber>: Subscription
 where Downstream.Input == Output, Downstream.Failure == Failure {
+  private let lock = _CombineLock()
   private var downstream: Downstream?
   private var current: Subscription?
   private var demand: Subscribers.Demand = .none
-  /// what to subscribe when an upstream finishes (nil: finish)
-  var next: (() -> Void)?
-  /// whether to go on after a failure (it subscribes again itself)
-  var onFailure: ((Failure) -> Bool)?
   init(_ downstream: Downstream) { self.downstream = downstream }
 
-  func attach<P: Publisher>(_ p: P) where P.Output == Output, P.Failure == Failure {
-    guard downstream != nil else { return }
-    p.receive(subscriber: _Link(self))
+  /// Subscribes to an upstream; its completion says what comes next.
+  func attach<P: Publisher>(_ p: P, completed: @escaping (Subscribers.Completion<P.Failure>) -> Void) where P.Output == Output {
+    if lock.withLock({ downstream != nil }) { p.receive(subscriber: Link<P.Failure>(self, completed)) }
   }
-  fileprivate func linked(_ s: Subscription) {
-    guard downstream != nil else { return s.cancel() }
-    current = s
-    if demand > .none { s.request(demand) }
-  }
-  fileprivate func value(_ v: Output) -> Subscribers.Demand {
-    guard let d = downstream else { return .none }
-    if demand != .unlimited, demand > .none { demand -= 1 }
-    let more = d.receive(v)
-    demand += more
-    return more
-  }
-  fileprivate func completed(_ c: Subscribers.Completion<Failure>) {
-    current = nil
-    switch c {
-    case .finished:
-      if let n = next { next = nil; return n() }
-    case .failure(let e):
-      if let retry = onFailure, retry(e) { return }
+  func finish(_ c: Subscribers.Completion<Failure>) {
+    let d: Downstream? = lock.withLock {
+      let d = downstream
+      downstream = nil
+      return d
     }
-    let d = downstream
-    downstream = nil
-    next = nil
-    onFailure = nil
     d?.receive(completion: c)
   }
-  func request(_ d: Subscribers.Demand) {
-    demand += d
-    current?.request(d)
+  func request(_ more: Subscribers.Demand) {
+    let s: Subscription? = lock.withLock {
+      demand += more
+      return current
+    }
+    s?.request(more)
   }
   func cancel() {
-    downstream = nil
-    next = nil
-    onFailure = nil
-    let c = current
-    current = nil
-    c?.cancel()
+    let (d, s): (Downstream?, Subscription?) = lock.withLock {
+      let gone = (downstream, current)
+      downstream = nil
+      current = nil
+      return gone
+    }
+    s?.cancel()
+    withExtendedLifetime(d) {}
   }
 
-  private final class _Link: Subscriber {
+  private final class Link<UpstreamFailure: Error>: Subscriber {
     typealias Input = Output
+    typealias Failure = UpstreamFailure
     let chain: _Chain
-    init(_ chain: _Chain) { self.chain = chain }
-    func receive(subscription: Subscription) { chain.linked(subscription) }
-    func receive(_ input: Output) -> Subscribers.Demand { return chain.value(input) }
-    func receive(completion: Subscribers.Completion<Failure>) { chain.completed(completion) }
+    let completed: (Subscribers.Completion<UpstreamFailure>) -> Void
+    init(_ chain: _Chain, _ completed: @escaping (Subscribers.Completion<UpstreamFailure>) -> Void) {
+      self.chain = chain
+      self.completed = completed
+    }
+    func receive(subscription s: Subscription) {
+      let ask: Subscribers.Demand? = chain.lock.withLock {
+        guard chain.downstream != nil else { return nil }
+        chain.current = s
+        return chain.demand
+      }
+      guard let ask else { return s.cancel() }
+      if ask > .none { s.request(ask) }
+    }
+    func receive(_ input: Output) -> Subscribers.Demand {
+      let d: Downstream? = chain.lock.withLock {
+        chain.demand -= 1
+        return chain.downstream
+      }
+      guard let d else { return .none }
+      let more = d.receive(input)
+      chain.lock.withLock { chain.demand += more }
+      return more
+    }
+    func receive(completion: Subscribers.Completion<UpstreamFailure>) {
+      let active: Bool = chain.lock.withLock {
+        chain.current = nil
+        return chain.downstream != nil
+      }
+      if active { completed(completion) }
+    }
   }
 }
 
@@ -441,3 +463,7 @@ where Downstream.Input == Output, Downstream.Failure == Failure {
     }
   }
 }
+
+// Equal when their parts are.
+extension Publishers.Retry: Equatable where Upstream: Equatable {}
+extension Publishers.Concatenate: Equatable where Prefix: Equatable, Suffix: Equatable {}

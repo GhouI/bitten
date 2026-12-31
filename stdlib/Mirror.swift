@@ -231,6 +231,11 @@ public protocol CustomReflectable {
 }
 public protocol CustomLeafReflectable: CustomReflectable {}
 
+/// What a playground shows instead of the value itself.
+public protocol CustomPlaygroundDisplayConvertible {
+  var playgroundDescription: Any { get }
+}
+
 public protocol MirrorPath {}
 extension Int: MirrorPath {}
 extension String: MirrorPath {}

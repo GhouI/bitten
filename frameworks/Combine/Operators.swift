@@ -358,24 +358,15 @@ extension Publishers {
       self.handler = handler
     }
     public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
+      let chain = _Chain<Output, Failure, S>(subscriber)
       let h = handler
-      upstream.receive(subscriber: _OperatorSubscription<Output, Upstream.Failure, S>(
-        subscriber, value: { v, op in op.emit(v) },
-        completion: { c, op in
-          switch c {
-          case .finished: op.finish(.finished)
-          case .failure(let e):
-            // the replacement publisher feeds through the same downstream subscription
-            guard op.isActive else { return }
-            let replacement = h(e)
-            replacement.receive(subscriber: _Branch<Output, Failure>(
-              subscription: { [weak op] s in
-                guard let op, op.replaceUpstream(s) else { return }
-              },
-              value: { [weak op] v in _ = op?.emit(v) },
-              completion: { [weak op] innerC in op?.finish(innerC) }))
-          }
-        }))
+      subscriber.receive(subscription: chain)
+      chain.attach(upstream) { c in
+        switch c {
+        case .finished: chain.finish(.finished)
+        case .failure(let e): chain.attach(h(e)) { chain.finish($0) }
+        }
+      }
     }
   }
 
@@ -400,7 +391,7 @@ extension Publishers {
       upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
         subscriber,
         value: { v, op in
-          sched.schedule(after: sched.now.advanced(by: gap), tolerance: tol, options: opts) { [weak op] in op?.emit(v) }
+          sched.schedule(after: sched.now.advanced(by: gap), tolerance: tol, options: opts) { [weak op] in op?.emitLater(v) }
           return .none
         },
         completion: { c, op in
@@ -429,7 +420,7 @@ extension Publishers {
       let genLock = _CombineLock()
       var generation = 0
       upstream.receive(subscriber: _OperatorSubscription<Output, Failure, S>(
-        subscriber,
+        subscriber, wantsAll: true,
         value: { v, op in
           let mine: Int = genLock.withLock {
             generation += 1
@@ -471,47 +462,6 @@ extension Publishers {
     }
   }
 
-  /// Each upstream value becomes a publisher whose values are merged.
-  public struct FlatMap<NewPublisher: Publisher, Upstream: Publisher>: Publisher
-  where NewPublisher.Failure == Upstream.Failure {
-    public typealias Output = NewPublisher.Output
-    public typealias Failure = Upstream.Failure
-    public let upstream: Upstream
-    public let maxPublishers: Subscribers.Demand
-    public let transform: (Upstream.Output) -> NewPublisher
-    public init(upstream: Upstream, maxPublishers: Subscribers.Demand, transform: @escaping (Upstream.Output) -> NewPublisher) {
-      self.upstream = upstream
-      self.maxPublishers = maxPublishers
-      self.transform = transform
-    }
-    public func receive<S: Subscriber>(subscriber: S) where Failure == S.Failure, Output == S.Input {
-      let merger = _Merger<Output, Failure, S>(subscriber, count: 1)   // the upstream counts as one
-      let t = transform
-      merger.downstream?.receive(subscription: merger.multi)
-      upstream.receive(subscriber: _Branch<Upstream.Output, Failure>(
-        subscription: { [weak merger] s in
-          guard let merger else { return s.cancel() }
-          merger.multi.add(s)
-        },
-        value: { [weak merger] v in
-          guard let merger, merger.incrementRemaining() else { return }
-          merger.add(t(v))
-        },
-        completion: { [weak merger] c in
-          guard let merger else { return }
-          if case .failure = c { return merger.finish(c) }
-          merger.decrementRemaining()
-        }))
-    }
-  }
-}
-
-/// switchToLatest's state: the current inner subscription and which one is current.
-final class _SwitchState {
-  var current: Subscription?
-  var generation = 0
-  var upstreamDone = false
-  var innerDone = true
 }
 
 /// A subscriber that tells a hook about its subscription first.
@@ -530,3 +480,11 @@ where Downstream.Input == Input, Downstream.Failure == Failure {
   func receive(_ input: Input) -> Subscribers.Demand { return inner.receive(input) }
   func receive(completion: Subscribers.Completion<Failure>) { inner.receive(completion: completion) }
 }
+
+// Equal when their parts are.
+extension Publishers.Collect: Equatable where Upstream: Equatable {}
+extension Publishers.CollectByCount: Equatable where Upstream: Equatable {}
+extension Publishers.Last: Equatable where Upstream: Equatable {}
+extension Publishers.Output: Equatable where Upstream: Equatable {}
+extension Publishers.SetFailureType: Equatable where Upstream: Equatable {}
+extension Publishers.ReplaceError: Equatable where Upstream: Equatable, Upstream.Output: Equatable {}
