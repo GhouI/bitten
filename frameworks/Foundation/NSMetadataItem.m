@@ -48,6 +48,15 @@ static NSString *const written = @"com.apple.metadata:";
 - (BOOL)isEqual:(id)other { return [other isKindOfClass:[NSMetadataItem class]] && [_path isEqual:[other _bn_path]]; }
 - (NSUInteger)hash { return _path.hash; }
 
+static id written_value(const char *path, const char *name) {
+    ssize_t length = getxattr(path, name, NULL, 0, 0, 0);
+    if (length <= 0) return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)length];
+    if (getxattr(path, name, data.mutableBytes, data.length, 0, 0) != length) return nil;
+    return [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+}
+/* the Finder's tags are kept under a name of their own */
+static NSString *written_name(NSString *name) { return [written stringByAppendingString:[name isEqual:kMDItemUserTags] ? @"_kMDItemUserTags" : name]; }
 - (NSDictionary *)_bn_written {
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
     const char *path = _path.fileSystemRepresentation;
@@ -57,57 +66,85 @@ static NSString *const written = @"com.apple.metadata:";
     for (const char *n = names.bytes, *end = n + (size > 0 ? size : 0); n < end; n += strlen(n) + 1) {
         NSString *name = @(n);
         if (![name hasPrefix:written]) continue;
-        ssize_t length = getxattr(path, n, NULL, 0, 0, 0);
-        NSMutableData *data = [NSMutableData dataWithLength:length > 0 ? (NSUInteger)length : 0];
-        if (length <= 0 || getxattr(path, n, data.mutableBytes, data.length, 0, 0) != length) continue;
+        id value = written_value(path, n);
         name = [name substringFromIndex:written.length];
-        id value = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
-        /* the Finder's tags are kept under a name of their own */
         if (value) found[[name isEqual:@"_kMDItemUserTags"] ? kMDItemUserTags : name] = value;
     }
     return found;
 }
 - (BOOL)_bn_write:(id)value for:(NSString *)name {
     const char *path = _path.fileSystemRepresentation;
-    NSString *key = [written stringByAppendingString:[name isEqual:kMDItemUserTags] ? @"_kMDItemUserTags" : name];
+    NSString *key = written_name(name);
     if (!value) return !removexattr(path, key.UTF8String, 0);
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:value format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
     return data && !setxattr(path, key.UTF8String, data.bytes, data.length, 0, 0);
 }
-- (NSDictionary *)_bn_known {
-    NSURL *url = [NSURL fileURLWithPath:_path];
-    NSMutableDictionary *all = [NSMutableDictionary dictionary];
-    NSDictionary *keys = @{NSURLLocalizedNameKey: @[kMDItemDisplayName], NSURLCreationDateKey: @[kMDItemFSCreationDate, kMDItemContentCreationDate],
-                           NSURLContentModificationDateKey: @[kMDItemFSContentChangeDate, kMDItemContentModificationDate],
-                           NSURLAttributeModificationDateKey: @[kMDItemAttributeChangeDate], NSURLAddedToDirectoryDateKey: @[kMDItemDateAdded],
-                           NSURLContentAccessDateKey: @[kMDItemLastUsedDate], NSURLIsHiddenKey: @[kMDItemFSInvisible],
-                           NSURLHasHiddenExtensionKey: @[kMDItemFSIsExtensionHidden], NSURLLabelNumberKey: @[kMDItemFSLabel],
-                           NSURLFileSizeKey: @[kMDItemFSSize], NSURLLocalizedTypeDescriptionKey: @[kMDItemKind],
-                           NSURLTypeIdentifierKey: @[kMDItemContentType]};
-    NSDictionary *values = [url resourceValuesForKeys:keys.allKeys error:NULL];
-    for (NSString *key in values)
-        for (NSString *name in keys[key]) all[name] = values[key];
-    all[kMDItemPath] = _path;
-    all[kMDItemFSName] = _path.lastPathComponent;
-    struct stat st;
-    if (!lstat(_path.fileSystemRepresentation, &st)) {
-        all[kMDItemFSOwnerUserID] = @(st.st_uid);
-        all[kMDItemFSOwnerGroupID] = @(st.st_gid);
-        if (S_ISDIR(st.st_mode)) all[kMDItemFSNodeCount] = @([[NSFileManager defaultManager] contentsOfDirectoryAtPath:_path error:NULL].count);
+/* What the file system tells of a file, by the resource value that has it. */
+static NSDictionary<NSString *, NSURLResourceKey> *resources(void) {
+    static NSDictionary *all;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        all = @{kMDItemDisplayName : NSURLLocalizedNameKey, kMDItemFSCreationDate : NSURLCreationDateKey, kMDItemContentCreationDate : NSURLCreationDateKey,
+                kMDItemFSContentChangeDate : NSURLContentModificationDateKey, kMDItemContentModificationDate : NSURLContentModificationDateKey,
+                kMDItemAttributeChangeDate : NSURLAttributeModificationDateKey, kMDItemDateAdded : NSURLAddedToDirectoryDateKey,
+                kMDItemLastUsedDate : NSURLContentAccessDateKey, kMDItemFSInvisible : NSURLIsHiddenKey,
+                kMDItemFSIsExtensionHidden : NSURLHasHiddenExtensionKey, kMDItemFSLabel : NSURLLabelNumberKey, kMDItemFSSize : NSURLFileSizeKey,
+                kMDItemKind : NSURLLocalizedTypeDescriptionKey, kMDItemContentType : NSURLTypeIdentifierKey};
+    });
+    return all;
+}
+extern CFDictionaryRef UTTypeCopyDeclaration(CFStringRef type);
+static void add_type(NSMutableOrderedSet *tree, NSString *type) {
+    if (!type || [tree containsObject:type]) return;
+    [tree addObject:type];
+    id parents = ((__bridge_transfer NSDictionary *)UTTypeCopyDeclaration((__bridge CFStringRef)type))[@"UTTypeConformsTo"];
+    for (NSString *parent in [parents isKindOfClass:[NSString class]] ? @[ parents ] : parents) add_type(tree, parent);
+}
+/* One attribute, without reading the others: a query asks this of every file. */
+- (id)_bn_value:(NSString *)name {
+    if ([name isEqual:kMDItemPath]) return _path;
+    if ([name isEqual:kMDItemFSName]) return _path.lastPathComponent;
+    if ([name isEqual:NSMetadataItemURLKey]) return [NSURL fileURLWithPath:_path];
+    id value = nil;
+    NSURLResourceKey resource = resources()[name];
+    if (resource) {
+        [[NSURL fileURLWithPath:_path] getResourceValue:&value forKey:resource error:NULL];
+        return value;
     }
-    NSBundle *bundle = S_ISDIR(st.st_mode) && _path.pathExtension.length ? [NSBundle bundleWithPath:_path] : nil;
-    if (bundle.bundleIdentifier) all[kMDItemCFBundleIdentifier] = bundle.bundleIdentifier;
-    id version = [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    if (version) all[kMDItemVersion] = version;
+    if ([name isEqual:kMDItemContentTypeTree]) {
+        NSMutableOrderedSet *tree = [NSMutableOrderedSet orderedSet];
+        add_type(tree, [self _bn_value:kMDItemContentType]);
+        return tree.count ? tree.array : nil;
+    }
+    struct stat st;
+    BOOL bundle = [name isEqual:kMDItemCFBundleIdentifier] || [name isEqual:kMDItemVersion];
+    if ((bundle && !_path.pathExtension.length) || lstat(_path.fileSystemRepresentation, &st)) return nil;
+    if ([name isEqual:kMDItemFSOwnerUserID]) return @(st.st_uid);
+    if ([name isEqual:kMDItemFSOwnerGroupID]) return @(st.st_gid);
+    if (!S_ISDIR(st.st_mode)) return nil;
+    if ([name isEqual:kMDItemFSNodeCount]) return @([[NSFileManager defaultManager] contentsOfDirectoryAtPath:_path error:NULL].count);
+    return bundle ? [[NSBundle bundleWithPath:_path] objectForInfoDictionaryKey:[name isEqual:kMDItemVersion] ? @"CFBundleShortVersionString" : @"CFBundleIdentifier"] : nil;
+}
+- (NSDictionary *)_bn_known {
+    NSMutableDictionary *all = [NSMutableDictionary dictionary];
+    for (NSString *name in [resources().allKeys arrayByAddingObjectsFromArray:@[
+             kMDItemPath, kMDItemFSName, kMDItemContentTypeTree, kMDItemFSOwnerUserID, kMDItemFSOwnerGroupID, kMDItemFSNodeCount,
+             kMDItemCFBundleIdentifier, kMDItemVersion
+         ]])
+        all[name] = [self _bn_value:name];
     [all addEntriesFromDictionary:[self _bn_written]];
     return all;
 }
-- (id)valueForAttribute:(NSString *)key { return key ? [self _bn_known][key] : nil; }
+- (id)valueForAttribute:(NSString *)key {
+    return key ? written_value(_path.fileSystemRepresentation, written_name(key).UTF8String) ?: [self _bn_value:key] : nil;
+}
+/* what a query's predicate and sort descriptors ask with */
+- (id)valueForKey:(NSString *)key { return [self valueForAttribute:key]; }
 - (NSDictionary<NSString *, id> *)valuesForAttributes:(NSArray<NSString *> *)keys {
     NSDictionary *all = [self _bn_known];
     NSMutableDictionary *some = [NSMutableDictionary dictionary];
     for (NSString *key in keys)
-        if (all[key]) some[key] = all[key];
+        some[key] = all[key] ?: [self _bn_value:key];
     return some;
 }
 - (NSArray<NSString *> *)attributes { return [self _bn_known].allKeys; }
