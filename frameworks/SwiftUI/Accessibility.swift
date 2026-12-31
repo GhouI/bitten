@@ -60,6 +60,65 @@ public struct AccessibilityActionKind: Equatable, Sendable {
   init(id: Int) { self.id = id }
 }
 
+/// The assistive technologies a focus state can be about.
+public struct AccessibilityTechnologies: SetAlgebra, Sendable {
+  private var bits: UInt
+  public init() { bits = 0 }
+  private init(bits: UInt) { self.bits = bits }
+  public static var voiceOver: AccessibilityTechnologies { return AccessibilityTechnologies(bits: 1) }
+  public static var switchControl: AccessibilityTechnologies { return AccessibilityTechnologies(bits: 2) }
+  public func contains(_ m: AccessibilityTechnologies) -> Bool { return bits & m.bits == m.bits }
+  public func union(_ o: AccessibilityTechnologies) -> AccessibilityTechnologies { return .init(bits: bits | o.bits) }
+  public func intersection(_ o: AccessibilityTechnologies) -> AccessibilityTechnologies { return .init(bits: bits & o.bits) }
+  public func symmetricDifference(_ o: AccessibilityTechnologies) -> AccessibilityTechnologies { return .init(bits: bits ^ o.bits) }
+  public mutating func insert(_ m: AccessibilityTechnologies) -> (inserted: Bool, memberAfterInsert: AccessibilityTechnologies) {
+    let had = contains(m)
+    bits |= m.bits
+    return (!had, m)
+  }
+  public mutating func remove(_ m: AccessibilityTechnologies) -> AccessibilityTechnologies? {
+    let had = intersection(m)
+    bits &= ~m.bits
+    return had.bits == 0 ? nil : had
+  }
+  public mutating func update(with m: AccessibilityTechnologies) -> AccessibilityTechnologies? { return insert(m).inserted ? nil : m }
+  public mutating func formUnion(_ o: AccessibilityTechnologies) { bits |= o.bits }
+  public mutating func formIntersection(_ o: AccessibilityTechnologies) { bits &= o.bits }
+  public mutating func formSymmetricDifference(_ o: AccessibilityTechnologies) { bits ^= o.bits }
+}
+
+/// Which element an assistive technology is on. None runs here, so the
+/// state is that of no focus, and asking for the focus finds nobody to
+/// give it: it stays as it is.
+@propertyWrapper
+public struct AccessibilityFocusState<Value: Hashable>: DynamicProperty {
+  private let unfocused: Value
+  @propertyWrapper
+  public struct Binding {
+    fileprivate let unfocused: Value
+    public var wrappedValue: Value {
+      get { return unfocused }
+      nonmutating set {}
+    }
+    public var projectedValue: Binding { return self }
+  }
+  public var wrappedValue: Value {
+    get { return unfocused }
+    nonmutating set {}
+  }
+  public var projectedValue: Binding { return Binding(unfocused: unfocused) }
+  public init() where Value == Bool { unfocused = false }
+  public init(for technologies: AccessibilityTechnologies) where Value == Bool { unfocused = false }
+  public init<T: Hashable>() where Value == T? { unfocused = nil }
+  public init<T: Hashable>(for technologies: AccessibilityTechnologies) where Value == T? { unfocused = nil }
+}
+extension View {
+  public func accessibilityFocused(_ condition: AccessibilityFocusState<Bool>.Binding) -> some View { return self }
+  public func accessibilityFocused<V: Hashable>(_ binding: AccessibilityFocusState<V>.Binding, equals value: V) -> some View {
+    return self
+  }
+}
+
 /// Accessibility attributes are accepted and dropped: nothing reads them.
 public struct AccessibilityAttachmentModifier: ViewModifier {
   public typealias Body = Never

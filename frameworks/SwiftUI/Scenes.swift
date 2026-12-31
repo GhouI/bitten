@@ -253,6 +253,7 @@ final class _MenuBarExtraItem: NSObject, NSMenuDelegate {
   let item: NSStatusItem = NSStatusBar.system.statusItem(withLength: -1)!
   var entry: _SceneEntry
   private var window: NSWindow?
+  var openContent: _HostingViewBase? { return window?.contentView as? _HostingViewBase }
   init(_ entry: _SceneEntry) {
     self.entry = entry
     super.init()

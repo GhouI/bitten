@@ -12,6 +12,9 @@ struct _SceneConfig {
   var hiddenTitleBar = false
   var launchBehavior: SceneLaunchBehavior = .automatic
   var commandsRemoved = false
+  /// The outside events that open a new window of the scene; nil for a
+  /// scene that says nothing about them.
+  var opensFor: Set<String>?
   /// A menu bar extra opens a window, not a menu.
   var extraShowsWindow = false
   /// What modifiers put in the environment of the scene's content.
@@ -92,7 +95,9 @@ extension Scene {
     return _modified { $0.launchBehavior = behavior }
   }
   public func restorationBehavior(_ behavior: SceneRestorationBehavior) -> some Scene { return _modified { _ in } }
-  public func handlesExternalEvents(matching conditions: Set<String>) -> some Scene { return _modified { _ in } }
+  public func handlesExternalEvents(matching conditions: Set<String>) -> some Scene {
+    return _modified { $0.opensFor = conditions }
+  }
   public func windowBackgroundDragBehavior(_ behavior: WindowInteractionBehavior) -> some Scene {
     return _modified { _ in }
   }

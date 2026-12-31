@@ -68,6 +68,7 @@ final class _AppHost {
       }
     }
     launch()
+    receiveExternalEvents()
     nsapp.run()
   }
 
@@ -115,7 +116,9 @@ final class _AppHost {
   private func launch() {
     let presented = scenes.filter { $0.isWindow && $0.config.launchBehavior == .presented }
     for e in presented { open(e, value: nil) }
-    if presented.isEmpty, let first = scenes.first, first.isWindow, first.config.launchBehavior == .automatic { open(first, value: nil) }
+    if presented.isEmpty, let first = scenes.first, first.isWindow, first.config.launchBehavior == .automatic {
+      launchWindow = open(first, value: nil)
+    }
   }
 
   func sceneInputs(_ path: String) -> _ViewInputs {
@@ -228,11 +231,12 @@ final class _AppHost {
 
   /// Opens a window of `entry`: a window group's a new one, unless one
   /// shows `value` already; a single window's or the settings' only one.
-  func open(_ entry: _SceneEntry, value: AnyHashable?) {
+  @discardableResult
+  func open(_ entry: _SceneEntry, value: AnyHashable?) -> _SceneWindow {
     if let have = windows.first(where: { $0.entry.key == entry.key && (entry.kind != .group || (value != nil && $0.value.value == value)) }) {
       if have.window.isMiniaturized { have.window.deminiaturize(nil) }
       have.window.makeKeyAndOrderFront(nil)
-      return
+      return have
     }
     let shown = _WindowValue(value)
     let view = entry.make()
@@ -258,7 +262,12 @@ final class _AppHost {
       }
     }
     DispatchQueue.main.async { MainActor.assumeIsolated { _AppHost.shared.updatePhases() } }
+    return open
   }
+
+  /// The window that opened by itself, until the app has launched: an
+  /// event the app was launched for goes there, as no other is open.
+  var launchWindow: _SceneWindow?
 
   /// An app whose main scene is a single window quits when that closes,
   /// unless its delegate decides about the last window itself.
@@ -1177,6 +1186,21 @@ open class NSHostingView<Content: View>: _HostingViewBase {
     self.rootView = rootView
     super.init(frame: NSMakeRect(0, 0, 100, 100))
   }
+  /// For a subclass made from a nib, whose own `init(coder:)` calls this.
+  public init?(coder: NSCoder, rootView: Content) {
+    self.rootView = rootView
+    var frame = NSMakeRect(0, 0, 100, 100)
+    if coder.allowsKeyedCoding {
+      if let s = coder.decodeObject(forKey: "NSFrame") as? String {
+        frame = NSRectFromString(s)
+      } else if let s = coder.decodeObject(forKey: "NSFrameSize") as? String {
+        frame = NSRect(origin: .zero, size: NSSizeFromString(s))
+      }
+    }
+    super.init(frame: frame)
+    if coder.allowsKeyedCoding { _bn_nib_decode_view(self, coder) }
+  }
+  open override var isFlipped: Bool { return true }
   override func _makeRoot() -> _ViewNode {
     // (Written only when it changes: a write gives the environment new
     // storage, and every view would find its environment changed.)
@@ -1202,6 +1226,12 @@ open class NSHostingController<Content: View>: NSViewController {
   public init(rootView: Content) {
     self.rootView = rootView
     super.init(nibName: nil, bundle: nil)
+  }
+  /// For a subclass made from a nib, whose own `init(coder:)` calls this.
+  public init?(coder: NSCoder, rootView: Content) {
+    self.rootView = rootView
+    super.init(nibName: nil, bundle: nil)
+    if coder.allowsKeyedCoding, let title = coder.decodeObject(forKey: "NSTitle") as? String { self.title = title }
   }
   override open func loadView() {
     let v = NSHostingView(rootView: rootView)
@@ -1242,4 +1272,6 @@ public struct NSHostingSizingOptions: OptionSet, Sendable {
   public static let standardBounds: NSHostingSizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
 }
 
+/// What an archived view keeps besides its frame.
+@_silgen_name("bn_nib_decode_view") internal func _bn_nib_decode_view(_ view: NSView, _ coder: NSCoder)
 @_silgen_name("bn_subviews_generation") internal func _bn_subviews_generation() -> UInt

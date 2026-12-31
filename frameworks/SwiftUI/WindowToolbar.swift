@@ -259,6 +259,9 @@ extension CustomizableToolbarContent {
   }
 }
 
+extension _ConditionalContent where TrueContent: ToolbarContent, FalseContent: ToolbarContent {
+  @usableFromInline internal init(storage: Storage) { self.storage = storage }
+}
 extension _ConditionalContent: ToolbarContent where TrueContent: ToolbarContent, FalseContent: ToolbarContent {
   public typealias Body = Never
   public var body: Never { return fatalError("no body") }

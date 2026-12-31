@@ -240,6 +240,22 @@ public struct _TableRows<Value: Identifiable>: TableRowContent {
   public func _rows() -> [Value] { return values }
 }
 
+extension _ConditionalContent where TrueContent: TableRowContent, FalseContent: TableRowContent {
+  @usableFromInline internal init(storage: Storage) { self.storage = storage }
+}
+/// (Both are of rows of one value: a table's builder sees to that.)
+extension _ConditionalContent: TableRowContent where TrueContent: TableRowContent, FalseContent: TableRowContent {
+  public typealias TableRowValue = TrueContent.TableRowValue
+  public typealias TableRowBody = Never
+  public var tableRowBody: Never { fatalError("no body") }
+  public func _rows() -> [TrueContent.TableRowValue] {
+    switch storage {
+    case .trueContent(let t): return t._rows()
+    case .falseContent(let f): return f._rows().map { $0 as! TrueContent.TableRowValue }
+    }
+  }
+}
+
 @resultBuilder
 public struct TableRowBuilder<Value: Identifiable> {
   public static func buildExpression<R: TableRowContent>(_ r: R) -> _TableRows<Value> where R.TableRowValue == Value {

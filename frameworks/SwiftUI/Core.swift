@@ -83,6 +83,8 @@ internal func _makeNodeOpened(_ v: any View, inputs: _ViewInputs) -> _ViewNode {
     case falseContent(FalseContent)
   }
   @usableFromInline internal let storage: Storage
+}
+extension _ConditionalContent where TrueContent: View, FalseContent: View {
   @usableFromInline internal init(storage: Storage) { self.storage = storage }
 }
 extension _ConditionalContent: View where TrueContent: View, FalseContent: View {
