@@ -10,11 +10,60 @@
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
 @interface NSSliderCell (TestDecl)
+@property (readonly) CGFloat knobThickness;
 - (NSRect)barRectFlipped:(BOOL)flipped;
 - (NSRect)knobRectFlipped:(BOOL)flipped;
 - (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped;
 - (void)drawKnob:(NSRect)knobRect;
 @end
+
+@interface NSSlider (TestDecl)
+@property BOOL vertical;
+@property NSInteger tickMarkPosition, numberOfTickMarks;
+- (NSRect)rectOfTickMarkAtIndex:(NSInteger)i;
+@end
+
+static void linear_slider(NSWindow *window) {
+    NSSlider *s = [[NSSlider alloc] initWithFrame:NSZeroRect];
+    [window.contentView addSubview:s];
+    NSSliderCell *cell = s.cell;
+    const struct { NSControlSize size; CGFloat height; } sizes[] = {
+        {NSControlSizeMini, 13}, {NSControlSizeSmall, 15}, {NSControlSizeRegular, 19}, {NSControlSizeLarge, 25}
+    };
+    for (int i = 0; i < 4; i++) {
+        s.controlSize = sizes[i].size;
+        for (int vertical = 0; vertical <= 1; vertical++) {
+            s.vertical = vertical;
+            s.numberOfTickMarks = 0;
+            NSSize fit = [s frameForAlignmentRect:(NSRect){NSZeroPoint, s.intrinsicContentSize}].size;
+            CHECK((vertical ? fit.width : fit.height) == sizes[i].height);
+            CHECK(cell.knobThickness == sizes[i].height - 1);
+            s.frame = vertical ? NSMakeRect(30, 2, fit.width, 54) : NSMakeRect(10, 11, 54, fit.height);
+            CHECK(NSIsEmptyRect([s rectOfTickMarkAtIndex:0]));
+            for (int step = 0; step <= 4; step++) {
+                s.doubleValue = step * 25;
+                NSRect knob = [cell knobRectFlipped:s.isFlipped];
+                CHECK(NSContainsRect(s.bounds, knob) && NSWidth(knob) == cell.knobThickness);
+                if (!step) CHECK(vertical ? NSMaxY(knob) == NSMaxY(s.bounds) : NSMinX(knob) == NSMinX(s.bounds));
+                if (step == 4) CHECK(vertical ? NSMinY(knob) == NSMinY(s.bounds) : NSMaxX(knob) == NSMaxX(s.bounds));
+                NSPoint where = [s convertPoint:NSMakePoint(NSMidX(knob), NSMidY(knob)) toView:nil];
+                s.doubleValue = 1;
+                [s mouseUp:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:where modifierFlags:0
+                      timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+                CHECK(fabs(s.doubleValue - step * 25) < 0.001);
+            }
+            s.numberOfTickMarks = 3;
+            s.doubleValue = 50;
+            s.tickMarkPosition = 0;
+            NSRect tick = [s rectOfTickMarkAtIndex:1], knob = [cell knobRectFlipped:YES];
+            CHECK(vertical ? NSMidY(tick) == NSMidY(knob) : NSMidX(tick) == NSMidX(knob));
+            s.tickMarkPosition = 1;
+            NSRect other = [s rectOfTickMarkAtIndex:1];
+            CHECK(vertical ? NSMidX(other) < NSMidX(tick) : NSMidY(other) < NSMidY(tick));
+        }
+    }
+    [s removeFromSuperview];
+}
 
 @interface CustomSliderCell : NSSliderCell {
   @public
@@ -244,6 +293,7 @@ int main(void) {
         [slider mouseUp:upEv];
         CHECK(slider.doubleValue > 10 && slider.doubleValue < 40 && t.clicks == prevClicks + 1);
         CHECK(slider.isFlipped);
+        linear_slider(sw);
 
         /* Custom NSSliderCell receives drawBarInside:flipped: & drawKnob: without recursion. */
         NSSlider *customSlider = ((id (*)(id, SEL, double, double, double, id, SEL))objc_msgSend)(
