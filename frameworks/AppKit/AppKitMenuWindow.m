@@ -185,6 +185,8 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         }
     NSFont *font = menu.font ?: [NSFont menuFontOfSize:0];
     CGFloat w = menu.minimumWidth, h = 2 * kInset;
+    BOOL images = NO; /* one item's image indents them all */
+    for (NSMenuItem *i in bn_shown_items(menu)) images |= i.image != nil;
     for (NSMenuItem *i in bn_shown_items(menu)) {
         if (i.isSeparatorItem) { h += kSeparatorHeight; continue; }
         if (i.view) {
@@ -197,7 +199,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         CGFloat tw = [menu_title(i, font, NSColor.labelColor, NO) size].width;
         CGFloat kw = [key_label(i) sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
         CGFloat bw = bn_menu_badge_width(i);
-        w = MAX(w, 24 + (i.image ? 22 : 0) + tw + (bw > 0 ? bw + 16 : 0) + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
+        w = MAX(w, 24 + (images ? 22 : 0) + tw + (bw > 0 ? bw + 16 : 0) + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
     }
     return NSMakeSize(ceil(MAX(w, 120)), ceil(MAX(h, 2 * kInset + kRowHeight)));
 }
