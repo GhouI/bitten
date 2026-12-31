@@ -70,14 +70,14 @@ static int d_backtrace(void **array, int size) {
     if (!get_stack_bounds(&low, &last) || !valid_frame_ptr(prior, low, last))
         return count;
 
-    uintptr_t frame = ((const struct dx_stack_frame *)prior)->older;
+    uintptr_t frame = dx_frame_pointer(((const struct dx_stack_frame *)prior)->older);
     int limit = size < DX_BACKTRACE_MAX ? size : DX_BACKTRACE_MAX;
     while (count < limit && frame > prior && valid_frame_ptr(frame, low, last)) {
         const struct dx_stack_frame *fp = (const struct dx_stack_frame *)frame;
         if (!fp->return_ip) break;
         array[count++] = (void *)fp->return_ip;
         prior = frame;
-        frame = fp->older;
+        frame = dx_frame_pointer(fp->older);
     }
     return count;
 }

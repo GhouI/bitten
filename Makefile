@@ -641,6 +641,8 @@ SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_webkit := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call objc_fw_lib,WebKit) $(call late_swift_lib,WebKit) $(LIBCONCURRENCY)
+# Flags for a test's driver.
+SWLIB_CFLAGS_async_exceptions := -x objective-c -fexceptions -fobjc-exceptions
 swlib_libs = $(if $(filter $(1),$(SWLIB_BELOW_FOUNDATION)),,$(or $(SWLIB_LIBS_$(1)),$(FOUNDATION) $(FOUNDATION_COMBINE)))
 $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTCORE) $(OVERLAY_LIBS) tests/include/darwin.h $$(call swlib_libs,$$*)
 	@mkdir -p $(dir $@)
@@ -649,7 +651,7 @@ $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTC
 	    -Xfrontend -disable-implicit-string-processing-module-import \
 	    -wmo $(SWIFT_FLAGS) -c -o $@.swift.o $<
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
-	    -Itests/include -fno-stack-protector -c -o $@.o tests/swiftlib/$*.c
+	    -Itests/include -fno-stack-protector $(SWLIB_CFLAGS_$*) -c -o $@.o tests/swiftlib/$*.c
 	$(call macho_program,$(call swlib_macos,$*)) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(call swlib_libs,$*) -o $@ $@.o $@.swift.o
 
 TEST_ALL := $(TEST_FWBINS) $(TEST_BINS) $(TEST_CXXBINS) $(TEST_OBJCBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)

@@ -111,7 +111,7 @@ static void crash_frames(int fd, int n, uintptr_t *fp) {
     for (; n < 64 && fp && ((uintptr_t)fp & 7) == 0 && readable(fp, 16); n++) {
         if (!fp[1]) break;
         crash_line(fd, n, fp[1]);
-        uintptr_t *next = (uintptr_t *)fp[0];
+        uintptr_t *next = (uintptr_t *)dx_frame_pointer(fp[0]);
         if (next <= fp || (uintptr_t)next - (uintptr_t)fp > (64u << 20)) break;
         fp = next;
     }
