@@ -6,7 +6,8 @@
       (one row per commit) and redraw DIR/progress.svg
   progress.py backfill --out DIR   (all commands take --repo CHECKOUT)
       seed DIR/history.csv from the "... app window ... -> N" lines that every
-      merged pull request wrote into docs/LOG.md
+      merged pull request wrote into docs/LOG.md, read from git history (the
+      file is no longer kept)
   progress.py draw --app path/App.app --check FILE --out DIR
       redraw DIR/progress.svg from a saved `mrun --check` report
 

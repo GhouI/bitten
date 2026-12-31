@@ -5,7 +5,7 @@
 #
 # The app's server and CLI are the unmodified macOS binaries from your disk
 # image. The page is bitten's own viewer, driving only the app's CLI (the app's
-# own window runs too, in bitten's browser display: see docs/TARGET-APP.md).
+# own window runs too, in bitten's browser display, which this file does not use).
 services:
   terminal:
     build: ../..

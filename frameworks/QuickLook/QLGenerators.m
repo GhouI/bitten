@@ -1,5 +1,6 @@
 /* QuickLook generators: .qlgenerator plug-ins of the running application, the
- * user and the computer. They run inside the program (docs/DECISIONS.md). */
+ * user and the computer. They run inside the program, as there is no
+ * QuickLook service here: one that crashes takes the program down. */
 #import "QLHost.h"
 
 extern Boolean UTTypeConformsTo(CFStringRef type, CFStringRef to);
