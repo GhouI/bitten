@@ -96,6 +96,7 @@ static void test_main_queue(void) {
                 CHECK(dispatch_get_current_queue() == main_queue);
                 first = 1;
             });
+            dispatch_sync(main_queue, ^{ CHECK(pthread_main_np() && first == 1); });
             dispatch_async(main_queue, ^{
                 _exit(first == 1 && pthread_main_np() ? 0 : 2);
             });
@@ -390,6 +391,45 @@ static void test_data(void) {
     dispatch_release(map);
 }
 
+/* dispatch_sync runs its block on the calling thread however busy the queues
+ * are, in its turn (but for the main queue's: test_main_queue). */
+static int sync_wrong, sync_ran, sync_order_wrong;
+static void sync_on(void *thread) {
+    if (pthread_self() != thread) __sync_add_and_fetch(&sync_wrong, 1);
+}
+static void sync_from(queue_t *queues, int times) {
+    void *me = pthread_self();
+    for (int i = 0; i < times; i++) {
+        queue_t q = queues[i % 3];
+        __block int turn = 0;
+        dispatch_async(q, ^{ turn = 1; });
+        dispatch_async_and_wait(q, ^{
+            if (pthread_self() != me) __sync_add_and_fetch(&sync_wrong, 1);
+        });
+        dispatch_sync(q, ^{
+            if (pthread_self() != me) __sync_add_and_fetch(&sync_wrong, 1);
+            if (q != queues[2] && !turn) __sync_add_and_fetch(&sync_order_wrong, 1);
+            dispatch_assert_queue(q);
+            __sync_add_and_fetch(&sync_ran, 1);
+        });
+        dispatch_barrier_sync_f(q, me, sync_on);
+    }
+}
+static void test_sync_thread(void) {
+    queue_t queues[3] = {dispatch_queue_create("one", NULL), NULL, dispatch_queue_create("many", &_dispatch_queue_attr_concurrent)};
+    queues[1] = dispatch_queue_create_with_target("two", NULL, queues[0]);
+    queue_t *all = queues;
+    group_t group = dispatch_group_create();
+    for (int i = 0; i < 6; i++) dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{ sync_from(all, 300); });
+    sync_from(queues, 300);
+    CHECK(dispatch_group_wait(group, ~0ull) == 0);
+    CHECK(sync_ran == 7 * 300);
+    CHECK(sync_wrong == 0);
+    CHECK(sync_order_wrong == 0);
+    dispatch_release(group);
+    for (int i = 2; i >= 0; i--) dispatch_release(queues[i]);
+}
+
 int main(void) {
     test_main_queue();
     test_serial();
@@ -400,6 +440,7 @@ int main(void) {
     test_group_notify_before_wake();
     test_apply_and_blocks();
     test_data();
+    test_sync_thread();
     puts("dispatch ok");
     return 0;
 }

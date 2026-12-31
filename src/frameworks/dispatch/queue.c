@@ -33,6 +33,7 @@ struct dispatch_task {
     dispatch_function fn;
     void *context;
     bool barrier, skip_autorelease;
+    pthread_cond_t *caller; /* the thread that waits in dispatch_sync to run it itself */
 };
 
 struct dispatch_queue {
@@ -297,6 +298,7 @@ static struct dispatch_queue **select_queue(struct dispatch_loop *loop) {
     /* Pick the oldest eligible head without moving work off a suspended origin or target. */
     for (struct dispatch_queue **p = &pending_queues; *p; p = &(*p)->pending_next) {
         struct dispatch_task *task = (*p)->head;
+        if (task->caller && !loop) continue; /* no worker's */
         if (task->order < first && task_can_run(*p, task, loop)) {
             first = task->order;
             best = p;
@@ -322,6 +324,8 @@ static void scheduler_wake(void) {
     if (!pending_queues) return;
     for (struct dispatch_loop *loop = loops; loop; loop = loop->next)
         if (!loop->signaled && select_queue(loop)) notify_loop(loop);
+    for (struct dispatch_queue *q = pending_queues; q; q = q->pending_next)
+        if (q->head->caller && task_can_run(q, q->head, NULL)) pthread_cond_signal(q->head->caller);
     if (!select_queue(NULL)) return;
     if (idle_workers) {
         pthread_cond_signal(&worker_cond);
@@ -786,8 +790,7 @@ static void d_dispatch_barrier_async(struct dispatch_queue *queue, const void *b
 DX_FN(dispatch_barrier_async);
 
 struct sync_call {
-    pthread_mutex_t lock;
-    pthread_cond_t done_cond;
+    pthread_cond_t turn; /* the queue came to the block, or a loop's thread ran it */
     bool done;
     dispatch_function fn;
     void *context;
@@ -796,10 +799,10 @@ struct sync_call {
 static void sync_invoke(void *arg) {
     struct sync_call *call = arg;
     call->fn(call->context);
-    pthread_mutex_lock(&call->lock);
+    pthread_mutex_lock(&scheduler_lock);
     call->done = true;
-    pthread_cond_signal(&call->done_cond);
-    pthread_mutex_unlock(&call->lock);
+    pthread_cond_signal(&call->turn);
+    pthread_mutex_unlock(&scheduler_lock);
 }
 
 static void check_sync(struct dispatch_queue *queue) {
@@ -824,32 +827,41 @@ size_t dispatch_apply_width(struct dispatch_queue *queue) {
     return width;
 }
 
+/* Where `task` waits in the pending queues, if it can run here and now. */
+static struct dispatch_queue **own_turn(struct dispatch_queue *queue, struct dispatch_task *task) {
+    if (queue->head != task || !task_can_run(queue, task, NULL)) return NULL;
+    struct dispatch_queue **slot = &pending_queues;
+    while (*slot != queue) slot = &(*slot)->pending_next;
+    return slot;
+}
+
+/* The block runs on the calling thread, once the queue comes to it: what
+ * belongs to the thread (its locks, its thread-local values, the main
+ * thread's right to the user interface) is the block's too. Only blocks for
+ * a queue with a thread of its own, as the main queue, run on that one. */
 static void sync_submit(struct dispatch_queue *queue, void *context, dispatch_function fn,
                         bool barrier, bool async_and_wait) {
     ensure_scheduler();
-    struct sync_call call = {
-        .lock = PTHREAD_MUTEX_INITIALIZER, .done_cond = PTHREAD_COND_INITIALIZER,
-        .fn = fn, .context = context,
-    };
+    struct sync_call call = {.turn = PTHREAD_COND_INITIALIZER, .fn = fn, .context = context};
     struct dispatch_task *task = new_task(queue, &call, sync_invoke, barrier);
     task->skip_autorelease = !async_and_wait;
+    task->caller = &call.turn;
 
     pthread_mutex_lock(&scheduler_lock);
     check_sync(queue);
     enqueue_tasks(queue, task, task);
-    struct dispatch_queue **slot = select_queue(NULL);
-    if (slot && *slot == queue && queue->head == task) {
-        run_task(slot);
-    } else {
-        scheduler_wake();
-        pthread_mutex_unlock(&scheduler_lock);
+    scheduler_wake();
+    while (!call.done) {
+        struct dispatch_queue **slot = own_turn(queue, task);
+        if (slot) {
+            run_task(slot);
+            pthread_mutex_lock(&scheduler_lock);
+        } else {
+            pthread_cond_wait(&call.turn, &scheduler_lock);
+        }
     }
-
-    pthread_mutex_lock(&call.lock);
-    while (!call.done) pthread_cond_wait(&call.done_cond, &call.lock);
-    pthread_mutex_unlock(&call.lock);
-    pthread_cond_destroy(&call.done_cond);
-    pthread_mutex_destroy(&call.lock);
+    pthread_mutex_unlock(&scheduler_lock);
+    pthread_cond_destroy(&call.turn);
 }
 
 static void d_dispatch_sync_f(struct dispatch_queue *queue, void *context, dispatch_function fn) {
