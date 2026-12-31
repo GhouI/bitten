@@ -78,7 +78,7 @@ extern void *bn_retain_autorelease(void *object) __asm__("_objc_retainAutoreleas
         id m = [coder decodeObjectForKey:@"NSMenu"];
         if ([m isKindOfClass:[NSMenu class]]) self.menu = m;
     }
-    bn_nib_decode_view(self, coder);
+    bn_nib_decode_view(self, coder, NO);
     return self;
 }
 - (NSRect)frame { return _frame; }

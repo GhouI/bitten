@@ -831,6 +831,7 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
     if ([background isKindOfClass:[NSColor class]]) _backgroundColor = background;
     if ([text isKindOfClass:[NSColor class]]) _textColor = text;
     if ([coder containsValueForKey:@"NSDrawsBackground"]) _drawsBackground = [coder decodeBoolForKey:@"NSDrawsBackground"];
+    else if ([self isKindOfClass:[NSSearchFieldCell class]]) _drawsBackground = self.isBezeled;
     if ([coder containsValueForKey:@"NSPlaceholderString"])
     {
         id p = [coder decodeObjectForKey:@"NSPlaceholderString"];
