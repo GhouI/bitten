@@ -663,6 +663,13 @@ int main(void) {
         NSSize a = size(mv, NSSelectorFromString(@"sizeForMenu:"), plain);
         NSSize b = size(mv, NSSelectorFromString(@"sizeForMenu:"), extra);
         CHECK(a.height == b.height);
+        /* an image on one item moves the titles of all */
+        NSString *longest = @"A title that is longer than the menu's least width";
+        [plain addItemWithTitle:longest action:NULL keyEquivalent:@""];
+        [extra addItemWithTitle:longest action:NULL keyEquivalent:@""];
+        extra.itemArray[1].image = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
+        CHECK(size(mv, NSSelectorFromString(@"sizeForMenu:"), extra).width ==
+              size(mv, NSSelectorFromString(@"sizeForMenu:"), plain).width + 22);
     }
 
     /* The application's and a window's effectiveAppearance are observable:

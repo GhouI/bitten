@@ -101,6 +101,47 @@ static void reading(NSURL *url) {
     [NSFileManager.defaultManager removeItemAtURL:[url URLByAppendingPathExtension:@"mp3"] error:NULL];
 }
 
+/* Items in turn, and one going round. */
+static void queued(NSURL *url) {
+    AVPlayerItem *a = [AVPlayerItem playerItemWithURL:url], *b = [AVPlayerItem playerItemWithURL:url], *c = [AVPlayerItem playerItemWithURL:url];
+    AVQueuePlayer *player = [AVQueuePlayer queuePlayerWithItems:@[ a, c ]];
+    CHECK(player.currentItem == a && player.actionAtItemEnd == AVPlayerActionAtItemEndAdvance);
+    CHECK(![player canInsertItem:c afterItem:nil] && ![player canInsertItem:b afterItem:[b copy]] && [player canInsertItem:b afterItem:a]);
+    [player insertItem:b afterItem:a];
+    CHECK([player.items isEqual:(@[ a, b, c ])]);
+    a.forwardPlaybackEndTime = b.forwardPlaybackEndTime = CMTimeMake(1, 8);
+    NSMutableArray *over = [NSMutableArray array];
+    id ended = [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification object:nil queue:nil
+                                                           usingBlock:^(NSNotification *n) { [over addObject:n.object]; }];
+    NSDate *start = [NSDate date];
+    [player play];
+    CHECK(until(^{ return (BOOL)(over.count == 1); }) && -start.timeIntervalSinceNow > 0.1 && -start.timeIntervalSinceNow < 0.45);
+    CHECK(player.currentItem == b && player.rate == 1);
+    CHECK(until(^{ return (BOOL)(over.count == 2); }) && player.currentItem == c);
+    [player advanceToNextItem];
+    CHECK(!player.currentItem && !player.items.count && player.rate == 0 && [over isEqual:(@[ a, b ])]);
+    BOOL raised = NO;
+    @try { [AVPlayer new].actionAtItemEnd = AVPlayerActionAtItemEndAdvance; } @catch (NSException *e) { raised = YES; }
+    CHECK(raised);
+
+    [over removeAllObjects];
+    player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
+    AVPlayerLooper *looper = [AVPlayerLooper playerLooperWithPlayer:player templateItem:c timeRange:CMTimeRangeMake(CMTimeMake(1, 4), CMTimeMake(1, 8))];
+    CHECK(looper.status == AVPlayerLooperStatusUnknown && looper.loopingPlayerItems.count >= 2 && ![looper.loopingPlayerItems containsObject:c]);
+    [player play];
+    CHECK(until(^{ return (BOOL)(looper.status == AVPlayerLooperStatusReady); }) && CMTimeGetSeconds(player.currentTime) >= 0.25);
+    CHECK(until(^{ return (BOOL)(looper.loopCount == 5); }) && over.count == 5 && player.rate == 1 && CMTimeGetSeconds(player.currentTime) < 0.375);
+    CHECK([player.items isEqual:(@[ looper.loopingPlayerItems[2], looper.loopingPlayerItems[0], looper.loopingPlayerItems[1] ])]);
+    [looper disableLooping];
+    CHECK(looper.status == AVPlayerLooperStatusCancelled && player.items.count == 1 && player.actionAtItemEnd == AVPlayerActionAtItemEndPause);
+    CHECK(until(^{ return (BOOL)(over.count == 6); }) && player.rate == 0 && looper.loopCount == 5);
+    [player removeAllItems];
+    [NSNotificationCenter.defaultCenter removeObserver:ended];
+
+    AVPlayerLooper *broken = [AVPlayerLooper playerLooperWithPlayer:player templateItem:[AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:@"/no/such.wav"]]];
+    CHECK(until(^{ return (BOOL)(broken.status == AVPlayerLooperStatusFailed); }) && broken.error);
+}
+
 static void playing(NSURL *url) {
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
     AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
@@ -250,6 +291,7 @@ int main(int argc, char **argv) {
         NSURL *url = written();
         reading(url);
         playing(url);
+        queued(url);
         [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
         rendering();
         timebases();

@@ -382,7 +382,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     }
     BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
     NSButtonCell *cell = [self _bn_existingCell];
-    BOOL dim = !self.isEnabled && (![cell isKindOfClass:[NSButtonCell class]] || cell.imageDimsWhenDisabled);
+    BOOL dim = !self.isEnabled && ([cell isKindOfClass:[NSButtonCell class]] ? cell.imageDimsWhenDisabled : !self._bn_isCheck);
     NSColor *fg = (dim || (!self.isEnabled && self._bn_isCheck)) ? NSColor.disabledControlTextColor : (_tint ?: NSColor.controlTextColor);
     BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
                     (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);

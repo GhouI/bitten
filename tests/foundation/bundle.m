@@ -8,6 +8,7 @@
 
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); exit(1); } } while (0)
 
+void _CFBundleFlushBundleCaches(CFBundleRef);
 static void write_file(NSString *path, NSString *text) {
     [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent
                               withIntermediateDirectories:YES attributes:@{} error:NULL];
@@ -124,6 +125,17 @@ int main(int argc, char **argv) {
         CHECK(CFBundleGetFunctionPointerForName(foundation, (__bridge CFStringRef)@"malloc") != NULL);
         CHECK(CFBundleGetFunctionPointerForName(foundation, (__bridge CFStringRef)@"NoSuchFunction") == NULL);
         CHECK([NSBundle bundleWithPath:@"/System/Library/Frameworks/NoSuchThing.framework"] == nil);
+
+        // A bundle changed on disk, once its caches are flushed.
+        NSString *changing = [root stringByAppendingPathComponent:@"Changing.app"], *info = [changing stringByAppendingPathComponent:@"Contents/Info.plist"];
+        write_file(info, @"{ CFBundleIdentifier = one; }");
+        CFBundleRef changed = CFBundleCreate(NULL, (__bridge CFURLRef)[NSURL fileURLWithPath:changing]);
+        CHECK([(__bridge NSString *)CFBundleGetIdentifier(changed) isEqual:@"one"]);
+        write_file(info, @"{ CFBundleIdentifier = two; }");
+        CHECK([(__bridge NSString *)CFBundleGetIdentifier(changed) isEqual:@"one"]);
+        _CFBundleFlushBundleCaches(changed);
+        CHECK([(__bridge NSString *)CFBundleGetIdentifier(changed) isEqual:@"two"]);
+        CFRelease(changed);
 
         [[NSFileManager defaultManager] removeItemAtPath:root error:NULL];
         printf("ok\n");

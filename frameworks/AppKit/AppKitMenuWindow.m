@@ -185,6 +185,8 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         }
     NSFont *font = menu.font ?: [NSFont menuFontOfSize:0];
     CGFloat w = menu.minimumWidth, h = 2 * kInset;
+    BOOL images = NO; /* one item's image indents them all */
+    for (NSMenuItem *i in bn_shown_items(menu)) images |= i.image != nil;
     for (NSMenuItem *i in bn_shown_items(menu)) {
         if (i.isSeparatorItem) { h += kSeparatorHeight; continue; }
         if (i.view) {
@@ -197,7 +199,7 @@ static void bn_dump_view_tree(NSView *v, int depth) {
         CGFloat tw = [menu_title(i, font, NSColor.labelColor, NO) size].width;
         CGFloat kw = [key_label(i) sizeWithAttributes:text_attrs(font, NSColor.labelColor)].width;
         CGFloat bw = bn_menu_badge_width(i);
-        w = MAX(w, 24 + (i.image ? 22 : 0) + tw + (bw > 0 ? bw + 16 : 0) + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
+        w = MAX(w, 24 + (images ? 22 : 0) + tw + (bw > 0 ? bw + 16 : 0) + (kw > 0 ? kw + 28 : 0) + (i.submenu ? 28 : 0) + 16);
     }
     return NSMakeSize(ceil(MAX(w, 120)), ceil(MAX(h, 2 * kInset + kRowHeight)));
 }
@@ -589,11 +591,17 @@ void bn_menu_changed(NSMenu *menu) {
 
 BOOL bn_tracking_bar(void) { return current_session.bar != nil; }
 
+@interface NSApplication (BittenCurrentEvent)
+- (void)_bn_setCurrentEvent:(NSEvent *)event;
+@end
+
+/* What a menu or a status item does with an event may ask NSApp for it. */
 BOOL bn_menu_bar_event(NSEvent *event, NSWindow *window) {
     BNMenuSession *s = current_session;
     BNMenuBarView *bar = s.bar;
     if (!bar) {
         if (window.level != NSMainMenuWindowLevel || ![window.contentView isKindOfClass:BNMenuBarView.class]) return NO;
+        [NSApp _bn_setCurrentEvent:event];
         [window sendEvent:event];
         return YES;
     }
@@ -603,6 +611,7 @@ BOOL bn_menu_bar_event(NSEvent *event, NSWindow *window) {
             [s closeChosen:nil];
             return NO;
         }
+        [NSApp _bn_setCurrentEvent:event];
         if (!s.keyboardWindow) s.keyboardWindow = s.windows.lastObject;
         [s.keyboardWindow.contentView keyDown:event];
         return YES;
@@ -611,6 +620,7 @@ BOOL bn_menu_bar_event(NSEvent *event, NSWindow *window) {
     BOOL up = type == NSEventTypeLeftMouseUp || type == NSEventTypeRightMouseUp;
     BOOL moved = type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged || type == NSEventTypeRightMouseDragged;
     if (!down && !up && !moved && type != NSEventTypeScrollWheel) return NO;
+    [NSApp _bn_setCurrentEvent:event];
     s.keyboardWindow = nil;
     NSWindow *target = event.window;
     NSPoint p = [target convertPointToScreen:event.locationInWindow];

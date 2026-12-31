@@ -81,6 +81,8 @@ struct bn_pipeline {
 };
 /* Match the fragment's inputs to the vertex's outputs. False, with the name, when one is missing. */
 bool bitten_metal_link(struct bn_pipeline *p, const char **missing);
+bool bitten_metal_attribute(const struct bn_pipeline *p, int i, const void *const *buffers, uint32_t vertex, uint32_t instance, uint32_t base_instance,
+                            uint32_t out[4]);
 
 /* ---- draws ---- */
 

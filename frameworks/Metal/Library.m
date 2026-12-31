@@ -265,11 +265,14 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
             else if ([k isEqual:@"texture"]) a->kind = A_TEXTURE;
             else if ([k isEqual:@"sampler"]) a->kind = A_SAMPLER;
             else if ([k isEqual:@"input"]) a->kind = A_INPUT;
+            else if ([k isEqual:@"attribute"]) a->kind = A_ATTRIBUTE;
             else a->kind = A_OTHER;
-            if ((a->kind == A_BUFFER || a->kind == A_TEXTURE || a->kind == A_SAMPLER) && w.count > 3) a->index = w[3].intValue;
+            if ((a->kind == A_BUFFER || a->kind == A_TEXTURE || a->kind == A_SAMPLER || a->kind == A_ATTRIBUTE) && w.count > 3)
+                a->index = w[3].intValue;
             if (a->kind == A_BUFFER && [w.lastObject hasPrefix:@"words:"])
                 a->readWords = strtoull([w.lastObject UTF8String] + 6, NULL, 16);
             if (a->kind == A_INPUT && w.count > 3) snprintf(a->input, sizeof a->input, "%s", w[3].UTF8String);
+            if (a->kind == A_ATTRIBUTE && w.count > 4) snprintf(a->input, sizeof a->input, "%s", w[4].UTF8String);
         } else if ([w[0] isEqual:@"out"] && cur && w.count >= 3 && cur->_nouts < 16) {
             Out *o = &cur->_outs[cur->_nouts++];
             memset(o, 0, sizeof *o);
@@ -316,6 +319,9 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
     _opRGB = c.rgbBlendOperation;
     _opA = c.alphaBlendOperation;
     _mask = c.writeMask;
+    for (int i = 0; i < vf->_nargs; i++)
+        if (vf->_args[i].kind == A_ATTRIBUTE &&
+            ![self _bn_attribute:(NSUInteger)vf->_args[i].index named:vf->_args[i].input from:d.vertexDescriptor error:error]) return nil;
     /* fragment inputs to vertex outputs, by name */
     for (int i = 0; i < 24; i++) _map[i] = -1;
     for (int i = 0; _fragment && i < _fragment->_nargs && i < 24; i++) {
@@ -325,6 +331,24 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
             if (!strcmp(vf->_outs[o].name, a->input)) _map[i] = o;
     }
     return self;
+}
+/* Where the vertex function's attribute comes from. */
+- (BOOL)_bn_attribute:(NSUInteger)at named:(const char *)name from:(MTLVertexDescriptor *)v error:(NSError **)error {
+    MTLVertexAttributeDescriptor *a = at < BN_ATTRIBUTES ? v.attributes[at] : nil;
+    if (!a || a.format == MTLVertexFormatInvalid || a.bufferIndex >= BN_BUFFERS) {
+        if (error)
+            *error = mtl_error(MTLLibraryErrorUnsupported, [NSString stringWithFormat:@"Vertex attribute %s(%lu) is missing from the vertex descriptor", name, (unsigned long)at]);
+        return NO;
+    }
+    MTLVertexBufferLayoutDescriptor *l = v.layouts[a.bufferIndex];
+    _pipe.attributes[at].used = 1;
+    _pipe.attributes[at].format = (uint8_t)a.format;
+    _pipe.attributes[at].buffer = (uint8_t)a.bufferIndex;
+    _pipe.attributes[at].offset = (uint32_t)a.offset;
+    _pipe.layouts[a.bufferIndex].step = (uint8_t)l.stepFunction;
+    _pipe.layouts[a.bufferIndex].stride = (uint32_t)l.stride;
+    _pipe.layouts[a.bufferIndex].rate = (uint32_t)l.stepRate;
+    return YES;
 }
 - (BOOL)_bn_link:(MTLRenderPipelineDescriptor *)d error:(NSError **)error {
     _pipe.vertex = _vertex->_shader;
@@ -352,20 +376,7 @@ NSError *mtl_error(NSUInteger code, NSString *message) {
     for (int i = 0; i < desc->attribute_count; i++) {
         NSUInteger at = (NSUInteger)desc->attributes[i].index;
         if (!desc->attributes[i].active || at >= BN_ATTRIBUTES) continue;
-        MTLVertexAttributeDescriptor *a = v.attributes[at];
-        if (!v || a.format == MTLVertexFormatInvalid || a.bufferIndex >= BN_BUFFERS) {
-            if (error)
-                *error = mtl_error(MTLLibraryErrorUnsupported, [NSString stringWithFormat:@"Vertex attribute %s(%lu) is missing from the vertex descriptor", desc->attributes[i].name, (unsigned long)at]);
-            return NO;
-        }
-        MTLVertexBufferLayoutDescriptor *l = v.layouts[a.bufferIndex];
-        _pipe.attributes[at].used = 1;
-        _pipe.attributes[at].format = (uint8_t)a.format;
-        _pipe.attributes[at].buffer = (uint8_t)a.bufferIndex;
-        _pipe.attributes[at].offset = (uint32_t)a.offset;
-        _pipe.layouts[a.bufferIndex].step = (uint8_t)l.stepFunction;
-        _pipe.layouts[a.bufferIndex].stride = (uint32_t)l.stride;
-        _pipe.layouts[a.bufferIndex].rate = (uint32_t)l.stepRate;
+        if (![self _bn_attribute:at named:desc->attributes[i].name from:v error:error]) return NO;
     }
     if (!mtl_gpu) return YES;
     struct bn_vk_formats f = {.depth = (uint32_t)d.depthAttachmentPixelFormat, .stencil = (uint32_t)d.stencilAttachmentPixelFormat, .samples = (uint32_t)d.rasterSampleCount};

@@ -361,6 +361,7 @@ static void slider_geometry_changed(NSView *view) {
     CGFloat cross = knob_size(self.controlSize) - 1 + tick_space(self._bn_sl, self.controlSize);
     return self.isVertical ? NSMakeSize(cross, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, cross);
 }
+- (NSSize)fittingSize { return [self frameForAlignmentRect:(NSRect){NSZeroPoint, super.fittingSize}].size; }
 - (void)_bn_updateFromEvent:(NSEvent *)event send:(BOOL)send {
     if (!self.isEnabled) return;
     BNSliderState *s = self._bn_sl;

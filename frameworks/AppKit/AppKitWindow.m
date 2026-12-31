@@ -258,6 +258,13 @@ static CGFloat bn_title_bar_height(NSWindowStyleMask style) {
         fprintf(stderr, "bitten: window %s made key from", object_getClassName(self));
         bn_debug_callers();
     }
+    NSWindow *sheet = self.attachedSheet;
+    if (sheet) { /* it stays in front and has the keyboard */
+        [self orderFront:sender];
+        if (self.canBecomeMainWindow) [self _bn_becomeMain];
+        [sheet makeKeyAndOrderFront:sender];
+        return;
+    }
     if (self.canBecomeKeyWindow) [self _bn_makeKeyOnDisplay];
     [self orderFront:sender];
     if (self.canBecomeKeyWindow) [self _bn_becomeKey]; /* a list of completions, say, leaves the keyboard where it is */
@@ -312,6 +319,11 @@ static const char kMainKey;
 }
 - (void)_bn_becomeKey {
     if (_key) return;
+    NSWindow *sheet = self.attachedSheet;
+    if (sheet.canBecomeKeyWindow && sheet->_visible) {
+        [sheet _bn_becomeKey];
+        return;
+    }
     for (NSWindow *w in [bn_all_windows copy])
         if (w != self) [w _bn_resignKey];
     _key = YES;
@@ -343,6 +355,7 @@ static const char kMainKey;
     [self _bn_resignMain];
     [self _bn_passKeyOn];
     if (was) [self _bn_occlusionChanged];
+    [self _bn_sheetGone];
 }
 /* Hidden but still known to the display (miniaturized: shown as a chip). */
 - (void)_bn_hideKeepingDisplay {
@@ -363,6 +376,7 @@ static const char kMainKey;
     [self _bn_closeDisplay];
     [self _bn_resignMain];
     [self _bn_passKeyOn];
+    [self _bn_sheetGone];
     [bn_all_windows removeObject:self];
     /* What the window held is freed over the next turns; then the memory
      * goes back to the system (the allocator would keep it). */

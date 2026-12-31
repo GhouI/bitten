@@ -10,6 +10,7 @@
 @property (nullable, readonly) NSURL *previewItemURL;
 @optional
 @property (nullable, readonly) NSString *previewItemTitle;
+@property (nullable, readonly) id previewItemDisplayState;
 @end
 
 @interface NSURL (QLPreviewConvenienceAdditions) <QLPreviewItem>
@@ -26,10 +27,32 @@
 - (NSRect)previewPanel:(QLPreviewPanel *)panel sourceFrameOnScreenForPreviewItem:(id<QLPreviewItem>)item;
 @end
 
+/* What an object in the responder chain answers to have the panel show its
+ * items: the panel asks each in turn, and the first that accepts sets the
+ * data source and delegate when its control begins. */
+@interface NSObject (QLPreviewPanelController)
+- (BOOL)acceptsPreviewPanelControl:(QLPreviewPanel *)panel;
+- (void)beginPreviewPanelControl:(QLPreviewPanel *)panel;
+- (void)endPreviewPanelControl:(QLPreviewPanel *)panel;
+@end
+
+typedef NS_ENUM(NSUInteger, QLPreviewViewStyle) { QLPreviewViewStyleNormal = 0, QLPreviewViewStyleCompact = 1 };
+@interface QLPreviewView : NSView
+- (nullable instancetype)initWithFrame:(NSRect)frame style:(QLPreviewViewStyle)style;
+@property (nullable, retain) id<QLPreviewItem> previewItem;
+@property (nullable, retain) id displayState;
+@property BOOL shouldCloseWithWindow, autostarts;
+- (void)refreshPreviewItem;
+- (void)close; /* for good: it shows nothing from then on */
+@end
+
 @interface QLPreviewPanel : NSPanel
 + (nullable QLPreviewPanel *)sharedPreviewPanel;
 + (BOOL)sharedPreviewPanelExists;
 @property (nullable, weak) id<QLPreviewPanelDataSource> dataSource;
+@property (nullable, weak) id<QLPreviewPanelDelegate> delegate;
+@property (nullable, readonly) id currentController;
+@property (nullable, retain) id displayState;
 @property NSInteger currentPreviewItemIndex;
 @property (nullable, readonly) id<QLPreviewItem> currentPreviewItem;
 @property (readonly, getter=isInFullScreenMode) BOOL inFullScreenMode;

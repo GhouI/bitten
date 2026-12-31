@@ -176,6 +176,8 @@ extern NSNotificationName const NSAppleEventManagerWillProcessFirstEventNotifica
 /* bitten: hands an event to its handler (or to the scripting commands);
  * returns the reply. */
 - (NSAppleEventDescriptor *)_bn_dispatchEvent:(NSAppleEventDescriptor *)event;
+/* `work` with `event` as the one being handled. */
+- (void)_bn_handling:(NSAppleEventDescriptor *)event run:(void (^)(void))work;
 @end
 
 /* ---- Cocoa scripting ---- */

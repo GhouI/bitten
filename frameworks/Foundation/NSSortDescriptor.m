@@ -1,22 +1,6 @@
 /* NSSortDescriptor. */
 #import "FoundationInternal.h"
 
-@interface NSSortDescriptor : NSObject <NSCopying, NSSecureCoding>
-@property (readonly, copy) NSString *key;
-@property (readonly) BOOL ascending;
-@property (readonly) SEL selector;
-@property (readonly) NSComparator comparator;
-@property (readonly, strong) id reversedSortDescriptor;
-+ (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)ascending;
-+ (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)ascending selector:(SEL)selector;
-+ (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)ascending comparator:(NSComparator)cmptr;
-- (instancetype)initWithKey:(NSString *)key ascending:(BOOL)ascending;
-- (instancetype)initWithKey:(NSString *)key ascending:(BOOL)ascending selector:(SEL)selector;
-- (instancetype)initWithKey:(NSString *)key ascending:(BOOL)ascending comparator:(NSComparator)cmptr;
-- (NSComparisonResult)compareObject:(id)object1 toObject:(id)object2;
-- (void)allowEvaluation;
-@end
-
 @implementation NSSortDescriptor {
     NSString *_key;
     BOOL _ascending;

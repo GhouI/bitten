@@ -51,6 +51,7 @@ void bn_tree_visibility(NSView *root, BOOL visible);
 - (void)_bn_layoutTitleBar;
 - (BOOL)_bn_hidesWindowButton:(NSWindowButton)b;
 - (void)_bn_sendStyle;
+- (void)_bn_sheetGone; /* put away: no longer a sheet of the window it was on */
 - (uint32_t)_bn_styleFlags;
 @end
 @interface NSWindow (BittenAppearanceChange)

@@ -1,8 +1,7 @@
 /* NSItemProvider: representations registered by type identifier (data,
- * files or objects), loaded asynchronously on a global queue. Type
- * conformance is by identifier, with public.data and public.item covering
- * everything. */
+ * files or objects), loaded asynchronously on a global queue. */
 #import "FoundationInternal.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface _BNItemRep : NSObject {
   @public
@@ -56,17 +55,11 @@ static id coerced(id item, Class wanted, NSString *type) {
     return image && [wanted isSubclassOfClass:image] ? [[wanted alloc] initWithData:data] : nil;
 }
 
+/* A type nobody declared is some kind of data all the same. */
+extern Boolean UTTypeConformsTo(CFStringRef type, CFStringRef to);
 static BOOL conforms(NSString *have, NSString *want) {
-    if ([have isEqualToString:want]) return YES;
-    if ([want isEqualToString:@"public.data"] || [want isEqualToString:@"public.item"] ||
-        [want isEqualToString:@"public.content"])
-        return YES;
-    if ([want isEqualToString:@"public.image"])
-        return [have hasPrefix:@"public.png"] || [have hasPrefix:@"public.jpeg"] || [have hasPrefix:@"public.tiff"] ||
-               [have hasPrefix:@"public.heic"] || [have isEqualToString:@"com.compuserve.gif"];
-    if ([want isEqualToString:@"public.text"] || [want isEqualToString:@"public.plain-text"])
-        return [have hasPrefix:@"public.utf8-plain-text"] || [have hasPrefix:@"public.plain-text"];
-    return NO;
+    if ([have isEqualToString:want] || UTTypeConformsTo((__bridge CFStringRef)have, (__bridge CFStringRef)want)) return YES;
+    return ([want isEqualToString:@"public.data"] || [want isEqualToString:@"public.item"]) && ![UTType typeWithIdentifier:have];
 }
 
 @implementation NSItemProvider {
@@ -92,11 +85,7 @@ static BOOL conforms(NSString *have, NSString *want) {
 - (instancetype)initWithContentsOfURL:(NSURL *)url {
     if (!url) return nil;
     if ((self = [self init])) {
-        NSString *ext = url.pathExtension.lowercaseString;
-        NSString *type = [ext isEqualToString:@"png"] ? @"public.png"
-                         : [ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"] ? @"public.jpeg"
-                         : [ext isEqualToString:@"txt"] ? @"public.utf8-plain-text"
-                                                        : @"public.data";
+        NSString *type = [UTType typeWithFilenameExtension:url.pathExtension].identifier ?: @"public.data";
         NSURL *u = url;
         [self registerFileRepresentationForTypeIdentifier:type fileOptions:0
                                                visibility:NSItemProviderRepresentationVisibilityAll
@@ -150,18 +139,13 @@ static BOOL conforms(NSString *have, NSString *want) {
                                               }];
 }
 - (void)registerObject:(id<NSItemProviderWriting>)object visibility:(NSItemProviderRepresentationVisibility)v {
-    id o = object;
-    NSArray *types = [[o class] respondsToSelector:@selector(writableTypeIdentifiersForItemProvider)]
-                         ? [[o class] writableTypeIdentifiersForItemProvider]
-                         : ([o isKindOfClass:[NSString class]] ? @[ @"public.utf8-plain-text" ] : @[]);
+    NSArray *types = [object respondsToSelector:@selector(writableTypeIdentifiersForItemProvider)]
+                         ? object.writableTypeIdentifiersForItemProvider
+                         : [[(id)object class] writableTypeIdentifiersForItemProvider];
     for (NSString *t in types) {
         [self registerDataRepresentationForTypeIdentifier:t visibility:v
                                               loadHandler:^NSProgress *(void (^done)(NSData *, NSError *)) {
-                                                  if ([o isKindOfClass:[NSString class]]) {
-                                                      done([(NSString *)o dataUsingEncoding:NSUTF8StringEncoding], nil);
-                                                      return nil;
-                                                  }
-                                                  return [o loadDataWithTypeIdentifier:t forItemProviderCompletionHandler:done];
+                                                  return [object loadDataWithTypeIdentifier:t forItemProviderCompletionHandler:done];
                                               }];
     }
 }
@@ -260,15 +244,13 @@ static void load_item_data(_BNItemRep *r, void (^done)(NSData *, NSError *)) {
     }];
 }
 - (BOOL)canLoadObjectOfClass:(Class)cls {
-    if (cls == [NSString class]) return [self _rep:@"public.utf8-plain-text"] != nil;
     if ([cls respondsToSelector:@selector(readableTypeIdentifiersForItemProvider)])
         for (NSString *t in [cls readableTypeIdentifiersForItemProvider])
             if ([self _rep:t]) return YES;
     return NO;
 }
 - (NSProgress *)loadObjectOfClass:(Class)cls completionHandler:(void (^)(id, NSError *))done {
-    NSArray *types = cls == [NSString class] ? @[ @"public.utf8-plain-text" ]
-                     : [cls respondsToSelector:@selector(readableTypeIdentifiersForItemProvider)]
+    NSArray *types = [cls respondsToSelector:@selector(readableTypeIdentifiersForItemProvider)]
                          ? [cls readableTypeIdentifiersForItemProvider]
                          : @[];
     for (NSString *t in types) {
@@ -276,10 +258,6 @@ static void load_item_data(_BNItemRep *r, void (^done)(NSData *, NSError *)) {
         return [self loadDataRepresentationForTypeIdentifier:t completionHandler:^(NSData *data, NSError *error) {
             if (!data) {
                 done(nil, error);
-                return;
-            }
-            if (cls == [NSString class]) {
-                done([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding], nil);
                 return;
             }
             NSError *e = nil;
@@ -329,6 +307,36 @@ static void load_item_data(_BNItemRep *r, void (^done)(NSData *, NSError *)) {
 }
 - (NSString *)suggestedName { return _suggestedName; }
 - (void)setSuggestedName:(NSString *)n { _suggestedName = [n copy]; }
+@end
+
+@implementation NSString (NSItemProvider)
++ (NSArray<NSString *> *)writableTypeIdentifiersForItemProvider { return @[ @"public.utf8-plain-text" ]; }
++ (NSArray<NSString *> *)readableTypeIdentifiersForItemProvider { return @[ @"public.utf8-plain-text", @"public.utf16-plain-text", @"public.plain-text" ]; }
+- (NSProgress *)loadDataWithTypeIdentifier:(NSString *)type forItemProviderCompletionHandler:(void (^)(NSData *, NSError *))done {
+    done([self dataUsingEncoding:NSUTF8StringEncoding], nil);
+    return nil;
+}
++ (instancetype)objectWithItemProviderData:(NSData *)data typeIdentifier:(NSString *)type error:(NSError **)error {
+    NSStringEncoding encoding = [type isEqualToString:@"public.utf16-plain-text"] ? NSUTF16StringEncoding : NSUTF8StringEncoding;
+    NSString *text = [[self alloc] initWithData:data encoding:encoding];
+    if (!text && error) *error = no_coercion(data, self);
+    return text;
+}
+@end
+
+@implementation NSURL (NSItemProvider)
++ (NSArray<NSString *> *)writableTypeIdentifiersForItemProvider { return @[ @"public.url" ]; }
+- (NSArray<NSString *> *)writableTypeIdentifiersForItemProvider { return @[ self.isFileURL ? @"public.file-url" : @"public.url" ]; }
++ (NSArray<NSString *> *)readableTypeIdentifiersForItemProvider { return @[ @"public.url" ]; }
+- (NSProgress *)loadDataWithTypeIdentifier:(NSString *)type forItemProviderCompletionHandler:(void (^)(NSData *, NSError *))done {
+    done(self.dataRepresentation, nil);
+    return nil;
+}
++ (instancetype)objectWithItemProviderData:(NSData *)data typeIdentifier:(NSString *)type error:(NSError **)error {
+    NSURL *url = [self URLWithDataRepresentation:data relativeToURL:nil];
+    if (!url && error) *error = no_coercion(data, self);
+    return url;
+}
 @end
 
 /* ---- what passes between an app and an extension ---- */

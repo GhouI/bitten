@@ -713,6 +713,8 @@ static const sw_metadata *resolve(struct resolver *R, const struct node *n) {
 /* Underlying type #index of an opaque type descriptor ("some P"), resolved
  * in the environment of the opaque type's generic signature. */
 static const char *opaque_underlying(const sw_context_descriptor *d, unsigned index) {
+    const char *missing = dx_stub_name(d);
+    if (missing) dx_fatal("swift: opaque result type %s is not implemented in bitten yet", missing);
     unsigned count = sw_ctx_kind_flags(d->flags);
     if (index >= count) return NULL;
     const sw_generic_context_header *h = sw_generic_header(d);

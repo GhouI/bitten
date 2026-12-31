@@ -466,30 +466,63 @@ SIZE_PROP(resizeIncrements, setResizeIncrements, "resizeIncrements", NSMakeSize(
 - (NSPoint)mouseLocationOutsideOfEventStream { return [self convertPointFromScreen:[NSEvent mouseLocation]]; }
 
 /* ---- sheets: shown as a window over this one ---- */
-- (void)beginSheet:(NSWindow *)sheet completionHandler:(void (^)(NSModalResponse))handler {
-    NSMutableArray *sheets = get(self, @"sheets") ?: [NSMutableArray array];
-    [sheets addObject:sheet];
-    set(self, @"sheets", sheets);
-    set(sheet, @"sheetParent", [BNWeakBox boxWith:self]);
-    if (handler) set(sheet, @"sheetHandler", [handler copy]);
+/* The first `shown` of the list are up, the topmost first; the others wait
+ * for them to end. A window with a sheet up takes no clicks, scrolling or
+ * keys: see sendEvent:. */
+static NSUInteger sheets_shown(NSWindow *w) { return [get(w, @"sheetsShown") unsignedIntegerValue]; }
+- (void)_bn_presentSheet:(NSWindow *)sheet {
+    set(self, @"sheetsShown", @(sheets_shown(self) + 1));
     NSRect f = self.frame, s = sheet.frame;
     [sheet setFrameOrigin:NSMakePoint(f.origin.x + (f.size.width - s.size.width) / 2, NSMaxY(f) - s.size.height - 28)];
     [sheet makeKeyAndOrderFront:nil];
 }
+- (void)_bn_beginSheet:(NSWindow *)sheet critical:(BOOL)critical handler:(void (^)(NSModalResponse))handler {
+    NSMutableArray *sheets = get(self, @"sheets") ?: [NSMutableArray array];
+    BOOL now = critical || !sheets.count;
+    if (now) [sheets insertObject:sheet atIndex:0];
+    else [sheets addObject:sheet];
+    set(self, @"sheets", sheets);
+    set(sheet, @"sheetParent", [BNWeakBox boxWith:self]);
+    if (handler) set(sheet, @"sheetHandler", [handler copy]);
+    if (now) [self _bn_presentSheet:sheet];
+}
+- (void)beginSheet:(NSWindow *)sheet completionHandler:(void (^)(NSModalResponse))handler {
+    [self _bn_beginSheet:sheet critical:NO handler:handler];
+}
 - (void)beginCriticalSheet:(NSWindow *)sheet completionHandler:(void (^)(NSModalResponse))handler {
-    [self beginSheet:sheet completionHandler:handler];
+    [self _bn_beginSheet:sheet critical:YES handler:handler];
+}
+- (void)_bn_detachSheet:(NSWindow *)sheet {
+    NSMutableArray *sheets = get(self, @"sheets");
+    NSUInteger at = sheets ? [sheets indexOfObjectIdenticalTo:sheet] : NSNotFound, shown = sheets_shown(self);
+    if (at != NSNotFound) {
+        [sheets removeObjectAtIndex:at];
+        if (at < shown) set(self, @"sheetsShown", @(shown - 1));
+    }
+    set(sheet, @"sheetParent", nil);
+}
+- (void)_bn_presentNextSheet {
+    NSMutableArray *sheets = get(self, @"sheets");
+    if (!sheets_shown(self) && sheets.count) [self _bn_presentSheet:sheets[0]];
+}
+/* A sheet put away without ending it. */
+- (void)_bn_sheetGone {
+    NSWindow *parent = self.sheetParent;
+    if (!parent || NSApp.isHidden) return;
+    [parent _bn_detachSheet:self];
+    [parent _bn_presentNextSheet];
 }
 - (void)endSheet:(NSWindow *)sheet returnCode:(NSModalResponse)code {
-    [(NSMutableArray *)get(self, @"sheets") removeObjectIdenticalTo:sheet];
+    [self _bn_detachSheet:sheet];
     void (^handler)(NSModalResponse) = get(sheet, @"sheetHandler");
     set(sheet, @"sheetHandler", nil);
-    set(sheet, @"sheetParent", nil);
     [sheet orderOut:nil];
-    [self makeKeyAndOrderFront:nil];
+    [self makeKeyAndOrderFront:nil]; /* or the sheet still on it */
     if (handler) handler(code);
+    [self _bn_presentNextSheet];
 }
 - (void)endSheet:(NSWindow *)sheet { [self endSheet:sheet returnCode:NSModalResponseStop]; }
-- (NSWindow *)attachedSheet { return [get(self, @"sheets") lastObject]; }
+- (NSWindow *)attachedSheet { return sheets_shown(self) ? [get(self, @"sheets") firstObject] : nil; }
 - (NSArray<NSWindow *> *)sheets { return [get(self, @"sheets") copy] ?: @[]; }
 - (NSWindow *)sheetParent { BNWeakBox *b = get(self, @"sheetParent"); return b ? b->value : nil; }
 - (BOOL)isSheet { return self.sheetParent != nil; }

@@ -42,6 +42,14 @@ int main(void) {
         SAME([NSDictionary dictionaryWithContentsOfFile:path], @{@"Öffnen" : @"Open"});
         [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
 
+        // XML in UTF-16, as Xcode writes strings files, whatever it says it is
+        NSString *xml = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Öffnen</key><string>Open…</string></dict></plist>";
+        for (NSNumber *encoding in @[ @(NSUTF16StringEncoding), @(NSUTF16LittleEndianStringEncoding), @(NSUTF16BigEndianStringEncoding) ]) {
+            SAME([NSPropertyListSerialization propertyListWithData:[xml dataUsingEncoding:encoding.unsignedIntegerValue] options:0 format:&format error:NULL],
+                 @{@"Öffnen" : @"Open…"});
+            CHECK(format == NSPropertyListXMLFormat_v1_0);
+        }
+
         // the old format is not written
         NSError *e = nil;
         CHECK([NSPropertyListSerialization dataWithPropertyList:@{} format:NSPropertyListOpenStepFormat options:0 error:&e] == nil && e);

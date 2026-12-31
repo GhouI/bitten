@@ -28,6 +28,9 @@ static void directory(void) {
     CHECK([root.recordName isEqual:@(p->pw_name)] && [[root valuesForAttribute:kODAttributeTypeUniqueID error:&e] isEqual:@[ @"0" ]]);
     CHECK([[root valuesForAttribute:kODAttributeTypeNFSHomeDirectory error:&e] isEqual:@[ @(p->pw_dir) ]]);
     CHECK(![root valuesForAttribute:@"dsAttrTypeStandard:Nothing" error:&e] && e.code == kODErrorRecordAttributeNotFound);
+    NSString *guid = [root valuesForAttribute:kODAttributeTypeGUID error:&e][0];
+    CHECK([[NSUUID alloc] initWithUUIDString:guid] && [kODAttributeTypeJPEGPhoto isEqual:@"dsAttrTypeStandard:JPEGPhoto"]);
+    CHECK([[root recordDetailsForAttributes:nil error:&e] count] >= 9 && ![root valuesForAttribute:kODAttributeTypeEMailAddress error:&e]);
     CHECK(![root verifyPassword:@"x" error:&e] && e.code == kODErrorCredentialsMethodNotSupported);
     CHECK(![node recordWithRecordType:kODRecordTypeUsers name:@"no such user" attributes:nil error:&e]);
     ODQuery *q = [ODQuery queryWithNode:node forRecordTypes:kODRecordTypeUsers attribute:kODAttributeTypeRecordName matchType:kODMatchInsensitiveEqualTo

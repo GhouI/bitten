@@ -9,6 +9,15 @@
 OSErr AEGetDescData(const AEDesc *desc, void *data, long maximumSize);
 long AEGetDescDataSize(const AEDesc *desc);
 OSErr AEDisposeDesc(AEDesc *desc);
+OSErr AECreateDesc(DescType type, const void *data, long size, AEDesc *result);
+OSErr AECreateList(const void *factoring, long size, Boolean isRecord, AEDesc *result);
+OSErr AECreateAppleEvent(AEEventClass c, AEEventID i, const AEDesc *target, AEReturnID returnID, AETransactionID transaction, AEDesc *result);
+OSErr AECountItems(const AEDesc *list, long *count);
+OSErr AEGetNthDesc(const AEDesc *list, long index, DescType wanted, AEKeyword *key, AEDesc *result);
+OSErr AEPutDesc(AEDesc *list, long index, const AEDesc *desc);
+OSErr AEPutParamDesc(AEDesc *event, AEKeyword key, const AEDesc *desc);
+OSErr AEPutAttributeDesc(AEDesc *event, AEKeyword key, const AEDesc *desc);
+OSErr AEGetAttributeDesc(const AEDesc *event, AEKeyword key, DescType wanted, AEDesc *result);
 
 NSString *BNFourCharString(FourCharCode c) {
     char s[5] = {(char)(c >> 24), (char)(c >> 16), (char)(c >> 8), (char)c, 0};
@@ -43,7 +52,29 @@ static const double kSeconds1904To2001 = 3061152000.0;
     if (!d) return [self initWithDescriptorType:typeNull bytes:NULL length:0];
     NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)AEGetDescDataSize(d)];
     AEGetDescData(d, data.mutableBytes, (long)data.length);
-    if ((self = [self initWithDescriptorType:d->descriptorType data:data])) AEDisposeDesc((AEDesc *)d);
+    if (!(self = [self initWithDescriptorType:d->descriptorType data:data])) return nil;
+    long count = 0;
+    if (AECountItems(d, &count)) count = 0;
+    /* a record can have a type of its own, as object specifiers do */
+    BOOL keyed = _type == typeAERecord || _type == typeAppleEvent || (count && _type != typeAEList);
+    if (keyed) _keys = [NSMutableArray array];
+    if (keyed || _type == typeAEList) _items = [NSMutableArray array];
+    for (long i = 1; i <= count; i++) {
+        AEDesc part;
+        AEKeyword key = 0;
+        if (AEGetNthDesc(d, i, typeWildCard, &key, &part)) continue;
+        [_items addObject:[[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&part]];
+        [_keys addObject:@(key)];
+    }
+    /* The C interface has no way to ask which attributes there are. */
+    static const AEKeyword attributes[] = {keyEventClassAttr, keyEventIDAttr, keyReturnIDAttr, keyTransactionIDAttr, keyAddressAttr,
+                                           'from', 'inte', 'subj', 'esrc', 'miss', 'timo', 'spid', 'repq', 'cons'};
+    for (size_t i = 0; _type == typeAppleEvent && i < sizeof attributes / sizeof *attributes; i++) {
+        AEDesc part;
+        if (!AEGetAttributeDesc(d, attributes[i], typeWildCard, &part))
+            [self setAttributeDescriptor:[[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&part] forKeyword:attributes[i]];
+    }
+    AEDisposeDesc((AEDesc *)d);
     return self;
 }
 - (instancetype)initListDescriptor {
@@ -141,10 +172,30 @@ static const double kSeconds1904To2001 = 3061152000.0;
     return c;
 }
 
+/* What the C Apple Event Manager would hold, made anew each time as this may
+ * have changed since; it stays this object's. */
 - (const AEDesc *)aeDesc {
-    _aedesc.descriptorType = _type;
-    _aedesc.dataHandle = NULL;
+    AEDesc made = {typeNull, NULL};
+    if (_type == typeAppleEvent) {
+        AECreateAppleEvent(self.eventClass, self.eventID, NULL, self.returnID, self.transactionID, &made);
+        for (NSNumber *key in [_attributes.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            AEPutAttributeDesc(&made, key.unsignedIntValue, _attributes[key].aeDesc);
+    } else if (_items) {
+        AECreateList(NULL, 0, _keys != nil, &made);
+    } else {
+        AECreateDesc(_type, _data.bytes, (long)_data.length, &made);
+    }
+    for (NSUInteger i = 0; i < _items.count; i++) {
+        if (_keys) AEPutParamDesc(&made, _keys[i].unsignedIntValue, _items[i].aeDesc);
+        else AEPutDesc(&made, 0, _items[i].aeDesc);
+    }
+    if (_items) made.descriptorType = _type;
+    if (_aedesc.descriptorType) AEDisposeDesc(&_aedesc);
+    _aedesc = made;
     return &_aedesc;
+}
+- (void)dealloc {
+    if (_aedesc.descriptorType) AEDisposeDesc(&_aedesc);
 }
 - (DescType)descriptorType { return _type; }
 - (void)_bn_setType:(DescType)t { _type = t; }

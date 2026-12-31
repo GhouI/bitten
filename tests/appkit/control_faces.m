@@ -241,6 +241,22 @@ int main(void) {
             NSRectFill(r);
             return YES;
         }];
+        /* A disabled checkbox keeps its image undimmed, with a cell or before it has one. */
+        NSButton *box = [[NSButton alloc] initWithFrame:whole];
+        [box setButtonType:NSButtonTypeSwitch];
+        box.title = @"";
+        box.image = mark;
+        box.imagePosition = NSImageLeft;
+        box.enabled = NO;
+        for (int hasCell = 0; hasCell < 2; hasCell++) {
+            NSButtonCell *boxCell = hasCell ? box.cell : nil;
+            CHECK(!boxCell.imageDimsWhenDisabled);
+            draw_view(box);
+            int full = 0;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) full += px[y][x][0] < 10 && px[y][x][2] > 240;
+            CHECK(full >= 80);
+        }
         NSButton *tile = [NSButton buttonWithImage:mark target:nil action:NULL];
         tile.bordered = NO;
         [tile sizeToFit];

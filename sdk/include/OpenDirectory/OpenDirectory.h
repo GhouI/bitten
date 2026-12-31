@@ -18,10 +18,24 @@ enum : NSInteger {
     kODErrorCredentialsInvalid = 5000, kODErrorCredentialsMethodNotSupported = 5100,
 };
 extern NSString *const ODFrameworkErrorDomain;
-extern ODRecordType const kODRecordTypeUsers, kODRecordTypeGroups;
+extern ODRecordType const kODRecordTypeUsers, kODRecordTypeGroups, kODRecordTypePeople, kODRecordTypeComputers, kODRecordTypeComputerGroups,
+    kODRecordTypeComputerLists, kODRecordTypeAliases, kODRecordTypeHosts, kODRecordTypePrinters, kODRecordTypeConfiguration, kODRecordTypeServices,
+    kODRecordTypeMounts;
 extern ODAttributeType const kODAttributeTypeRecordName, kODAttributeTypeRecordType, kODAttributeTypeFullName, kODAttributeTypeUniqueID,
     kODAttributeTypePrimaryGroupID, kODAttributeTypeNFSHomeDirectory, kODAttributeTypeUserShell, kODAttributeTypeGroupMembership,
-    kODAttributeTypeMetaNodeLocation, kODAttributeTypeAllAttributes, kODAttributeTypeStandardOnly, kODAttributeTypeNativeOnly;
+    kODAttributeTypeMetaNodeLocation, kODAttributeTypeMetaRecordName, kODAttributeTypeAllAttributes, kODAttributeTypeStandardOnly,
+    kODAttributeTypeNativeOnly, kODAttributeTypeGUID;
+/* what a directory can say about a person */
+extern ODAttributeType const kODAttributeTypePicture, kODAttributeTypeJPEGPhoto, kODAttributeTypeFirstName, kODAttributeTypeMiddleName,
+    kODAttributeTypeLastName, kODAttributeTypeNamePrefix, kODAttributeTypeNameSuffix, kODAttributeTypeNickName, kODAttributeTypeEMailAddress,
+    kODAttributeTypePhoneNumber, kODAttributeTypeMobileNumber, kODAttributeTypeHomePhoneNumber, kODAttributeTypeFAXNumber,
+    kODAttributeTypePagerNumber, kODAttributeTypeIMHandle, kODAttributeTypeDepartment, kODAttributeTypeJobTitle, kODAttributeTypeCompany,
+    kODAttributeTypeBuilding, kODAttributeTypeStreet, kODAttributeTypeCity, kODAttributeTypeState, kODAttributeTypePostalCode,
+    kODAttributeTypeCountry, kODAttributeTypeBirthday, kODAttributeTypeURL, kODAttributeTypeKeywords, kODAttributeTypeNote, kODAttributeTypeComment;
+extern ODAttributeType const kODAttributeTypePassword, kODAttributeTypeAuthenticationHint, kODAttributeTypeAuthenticationAuthority,
+    kODAttributeTypeAltSecurityIdentities, kODAttributeTypeGroupMembers, kODAttributeTypeNestedGroups, kODAttributeTypeSMBSID,
+    kODAttributeTypeSMBHome, kODAttributeTypeHomeDirectory, kODAttributeTypeHomeLocOwner, kODAttributeTypeCreationTimestamp,
+    kODAttributeTypeModificationTimestamp, kODAttributeTypeIPAddress, kODAttributeTypeENetAddress, kODAttributeTypeVersion;
 
 @interface ODSession : NSObject
 + (nullable instancetype)defaultSession;

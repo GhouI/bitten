@@ -85,6 +85,15 @@ int64_t BNFrameAtTime(NSData *breaks, int64_t time);
 @interface AVSampleBufferAudioRenderer (BNPlaying)
 - (BOOL)_bn_isPlayedOut;
 @end
+@interface AVPlayerItem ()
+@property CMTime _bn_start; /* where a player begins it */
+@end
+@interface AVPlayer ()
+- (void)_bn_advance; /* the current item is over: on to the next */
+@end
+@interface AVQueuePlayer ()
+- (void)_bn_setLooper:(nullable AVPlayerLooper *)looper;
+@end
 @interface AVPlayerItemOutput ()
 @property (weak) AVPlayerItem *_bn_item;
 @end

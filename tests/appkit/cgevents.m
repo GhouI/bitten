@@ -31,7 +31,7 @@ void CGEventKeyboardSetUnicodeString(CGEventRef, unsigned long, const UniChar *)
 uint32_t CGEventSourceCounterForEventType(CGEventSourceStateID, CGEventType);
 CFArrayRef CGWindowListCreate(uint32_t, uint32_t), CGWindowListCopyWindowInfo(uint32_t, uint32_t), CGWindowListCreateDescriptionFromArray(CFArrayRef);
 CGImageRef CGWindowListCreateImage(CGRect, uint32_t, uint32_t, uint32_t), CGWindowListCreateImageFromArray(CGRect, CFArrayRef, uint32_t);
-int32_t CGSMainConnectionID(void), _CGSDefaultConnection(void), CGSSetWindowAlpha(int32_t, uint32_t, float);
+int32_t CGSMainConnectionID(void), _CGSDefaultConnection(void), CGSDefaultConnectionForThread(void), CGSSetWindowAlpha(int32_t, uint32_t, float);
 void *CGDirectDisplayCopyCurrentMetalDevice(uint32_t);
 
 @interface Seen : NSView
@@ -199,7 +199,7 @@ int main(void) {
         pixel(both, 75, 40, 0, 0, 255);
         CHECK(CGWindowListCreateImage(CGRectNull, 8, 999999, 0) == NULL);
 
-        CHECK(CGSMainConnectionID() == _CGSDefaultConnection());
+        CHECK(CGSMainConnectionID() == _CGSDefaultConnection() && CGSMainConnectionID() == CGSDefaultConnectionForThread());
         CHECK(CGSSetWindowAlpha(CGSMainConnectionID(), first, 0.5f) == 0 && red.window.alphaValue == 0.5);
         CHECK(CGSSetWindowAlpha(CGSMainConnectionID(), 999999, 0.5f) != 0);
         id device = (__bridge_transfer id)(CGDirectDisplayCopyCurrentMetalDevice(1));

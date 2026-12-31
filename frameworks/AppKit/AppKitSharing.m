@@ -110,5 +110,3 @@ SERVICE(AddToSafariReadingList, "ReadingList.add")
 }
 @end
 
-/* No other application offers services. */
-BOOL NSPerformService(NSString *name, NSPasteboard *pasteboard) { return NO; }

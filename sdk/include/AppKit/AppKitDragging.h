@@ -82,12 +82,16 @@ APPKIT_EXTERN NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender;
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender;
 - (void)draggingExited:(nullable id<NSDraggingInfo>)sender;
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender;
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender NS_SWIFT_NAME(prepareForDragOperation(_:));
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender;
 - (void)concludeDragOperation:(nullable id<NSDraggingInfo>)sender;
 - (void)draggingEnded:(id<NSDraggingInfo>)sender;
 - (BOOL)wantsPeriodicDraggingUpdates;
 - (void)updateDraggingItemsForDrag:(nullable id<NSDraggingInfo>)sender;
+@end
+
+/* Every view can be a destination; it is one once it registers types. */
+@interface NSView (NSDraggingDestination) <NSDraggingDestination>
 @end
 
 @protocol NSDraggingSource <NSObject>
@@ -135,8 +139,13 @@ APPKIT_EXTERN NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
 - (void)writeToPasteboard:(NSPasteboard *)pasteBoard;
 @end
 
+@interface NSImage (NSItemProvider) <NSItemProviderReading, NSItemProviderWriting>
+@end
+@interface NSAttributedString (NSItemProvider) <NSItemProviderReading, NSItemProviderWriting>
+@end
+
 @interface NSWindow (NSDragging)
-- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
+- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes NS_SWIFT_NAME(registerForDraggedTypes(_:));
 - (void)unregisterDraggedTypes;
 @end
 
