@@ -17,3 +17,4 @@ NSArray<NSRunningApplication *> *bn_running_applications(void); /* this one firs
 NSRunningApplication *bn_launch(NSURL *app, NSArray<NSURL *> *urls, NSWorkspaceOpenConfiguration *how, NSError **error);
 NSArray<NSURL *> *bn_launch_urls(void); /* those this program was started with, once */
 void bn_receive_urls(NSArray<NSURL *> *urls);
+NSAppleEventDescriptor *bn_launch_event(NSArray<NSURL *> *urls);

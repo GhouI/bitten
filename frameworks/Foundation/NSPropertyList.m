@@ -564,6 +564,18 @@ static id editable(id v, BOOL leaves, NSMapTable *copies) {
     }
     return [self propertyListWithData:data options:opt format:format error:error];
 }
+/* XML in UTF-16 as UTF-8, whatever encoding its declaration names (Xcode
+ * writes strings files that say UTF-8); other data as it is. */
+static NSData *xml_as_utf8(NSData *data) {
+    const uint8_t *b = data.bytes;
+    if (data.length < 4) return data;
+    BOOL little = (b[0] == 0xff && b[1] == 0xfe) || (b[0] == '<' && !b[1]), big = (b[0] == 0xfe && b[1] == 0xff) || (!b[0] && b[1] == '<');
+    if (!little && !big) return data;
+    NSUInteger mark = b[0] == '<' || b[1] == '<' ? 0 : 2;
+    NSString *text = [[NSString alloc] initWithBytes:b + mark length:data.length - mark
+                                            encoding:little ? NSUTF16LittleEndianStringEncoding : NSUTF16BigEndianStringEncoding];
+    return [text dataUsingEncoding:NSUTF8StringEncoding] ?: data;
+}
 + (id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt
                     format:(NSPropertyListFormat *)format error:(NSError **)error {
     const uint8_t *b = data.bytes;
@@ -574,6 +586,9 @@ static id editable(id v, BOOL leaves, NSMapTable *copies) {
         v = parse_binary(b, n);
         f = NSPropertyListBinaryFormat_v1_0;
     } else {
+        NSData *xml = xml_as_utf8(data);
+        b = xml.bytes;
+        n = xml.length;
         v = parse_xml((const char *)b, n);
         if (!v && !looks_like_xml((const char *)b, n) && (v = BNOpenStepPropertyList(data))) f = NSPropertyListOpenStepFormat;
     }

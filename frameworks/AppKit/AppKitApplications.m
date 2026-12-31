@@ -393,6 +393,19 @@ void bn_receive_urls(NSArray<NSURL *> *urls) {
     [event setParamDescriptor:files forKeyword:keyDirectObject];
     [manager _bn_dispatchEvent:event];
 }
+/* The event an application started for these has first: to open them, or
+ * just to open. */
+NSAppleEventDescriptor *bn_launch_event(NSArray<NSURL *> *urls) {
+    BOOL link = urls.count && !urls[0].isFileURL;
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:link ? kInternetEventClass : kCoreEventClass
+                                                                             eventID:link ? kAEGetURL : urls.count ? kAEOpenDocuments : kAEOpenApplication
+                                                                    targetDescriptor:nil returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    NSAppleEventDescriptor *files = [NSAppleEventDescriptor listDescriptor];
+    if (link) [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:urls[0].absoluteString] forKeyword:keyDirectObject];
+    for (NSURL *url in urls) if (url.isFileURL) [files insertDescriptor:[NSAppleEventDescriptor descriptorWithFileURL:url] atIndex:0];
+    if (!link && urls.count) [event setParamDescriptor:files forKeyword:keyDirectObject];
+    return event;
+}
 #define LAUNCH_URLS "BITTEN_LAUNCH_URLS"
 #define LAUNCH_LINKS "BITTEN_LAUNCH_LINKS"
 NSArray<NSURL *> *bn_launch_urls(void) {

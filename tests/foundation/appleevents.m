@@ -20,6 +20,19 @@
 }
 @end
 
+typedef OSErr (*AEHandler)(const AppleEvent *event, AppleEvent *reply, void *refCon);
+OSErr AEInstallEventHandler(AEEventClass, AEEventID, AEHandler, void *, Boolean);
+OSErr AEGetEventHandler(AEEventClass, AEEventID, AEHandler *, void **, Boolean);
+OSErr AESendMessage(const AppleEvent *, AppleEvent *, SInt32, long);
+static AEHandler inner;
+static void *innerRefCon;
+static int wrapped;
+/* Calls the handler that was there before, as programs that want to see events first do. */
+static OSErr wrap(const AppleEvent *event, AppleEvent *reply, void *refCon) {
+    wrapped += *(int *)refCon;
+    return wrapped > 100 ? -50 : inner(event, reply, innerRefCon);
+}
+
 @interface Item : NSObject
 @property NSString *name, *uniqueID;
 @end
@@ -98,6 +111,29 @@ int main(void) {
     CHECK(h.calls == 1 && [h.got isEqual:@"myapp://open?x=1"] && !err);
     CHECK([[reply paramDescriptorForKeyword:keyDirectObject].stringValue isEqual:@"handled"]);
     CHECK(m.currentAppleEvent == nil);
+
+    /* The same handlers through the C interface. */
+    int step = 10;
+    CHECK(AEGetEventHandler(kInternetEventClass, kAEGetURL, &inner, &innerRefCon, false) == 0 && inner);
+    [ev setParamDescriptor:rec forKeyword:'reco'];
+    [ev setParamDescriptor:list forKeyword:'list'];
+    AppleEvent raw;
+    CHECK(AESendMessage(ev.aeDesc, &raw, 3, -1) == 0 && h.calls == 2 && [h.got isEqual:@"myapp://open?x=1"]);
+    reply = [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&raw];
+    CHECK(reply.descriptorType == typeAppleEvent && [[reply paramDescriptorForKeyword:keyDirectObject].stringValue isEqual:@"handled"]);
+    CHECK(AEInstallEventHandler(kInternetEventClass, kAEGetURL, wrap, &step, false) == 0);
+    reply = [ev sendEventWithOptions:NSAppleEventSendDefaultOptions timeout:NSAppleEventTimeOutDefault error:&err];
+    CHECK(wrapped == 10 && h.calls == 3 && !err && [[reply paramDescriptorForKeyword:keyDirectObject].stringValue isEqual:@"handled"]);
+    step = 100;
+    CHECK(![ev sendEventWithOptions:NSAppleEventSendDefaultOptions timeout:NSAppleEventTimeOutDefault error:&err] && err.code == -50 && h.calls == 3);
+    err = nil;
+    [m setEventHandler:h andSelector:@selector(handleURL:withReplyEvent:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
+    CHECK([ev sendEventWithOptions:NSAppleEventSendDefaultOptions timeout:NSAppleEventTimeOutDefault error:&err] && h.calls == 4 && wrapped == 110);
+    NSAppleEventDescriptor *copy = [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:((NSAppleEventDescriptor *)[ev copy]).aeDesc];
+    CHECK(copy.eventClass == kInternetEventClass && copy.returnID == ev.returnID && [copy paramDescriptorForKeyword:'reco'].isRecordDescriptor);
+    CHECK([[copy paramDescriptorForKeyword:'reco'] descriptorForKeyword:'size'].int32Value == 7);
+    CHECK([[copy paramDescriptorForKeyword:'list'] descriptorAtIndex:2].int32Value == 2);
+    h.calls = 1;
     [m removeEventHandlerForEventClass:kInternetEventClass andEventID:kAEGetURL];
     reply = [ev sendEventWithOptions:0 timeout:1 error:&err];
     CHECK(!reply && err.code == errAEEventNotHandled && h.calls == 1);
