@@ -31,7 +31,9 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
 @implementation NSURLSessionWebSocketTask {
     bn_ws *_ws;
     NSArray<NSString *> *_protocols;
-    dispatch_queue_t _writer;
+    NSMutableArray<dispatch_block_t> *_outbox; /* sends not yet made */
+    NSCondition *_writes;
+    BOOL _writing; /* a thread is making them */
     NSMutableArray<NSURLSessionWebSocketMessage *> *_inbox;
     NSMutableArray<BNWSReceive> *_waiting;
     NSMutableArray *_pongs;
@@ -40,23 +42,18 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
     NSURLSessionWebSocketCloseCode _closeCode;
     NSData *_closeReason;
     BOOL _open, _closed;
-    dispatch_semaphore_t _opened;
 }
 - (instancetype)initWithBNSession:(NSURLSession *)s request:(NSURLRequest *)r protocols:(NSArray *)protocols {
     if ((self = [super initWithBNSession:s request:r])) {
         _protocols = [protocols copy];
-        _writer = dispatch_queue_create("bitten.websocket.writer", DISPATCH_QUEUE_SERIAL);
+        _outbox = [NSMutableArray array];
+        _writes = [NSCondition new];
         _inbox = [NSMutableArray array];
         _waiting = [NSMutableArray array];
         _pongs = [NSMutableArray array];
         _maxSize = 1 << 20;
-        _opened = dispatch_semaphore_create(0);
     }
     return self;
-}
-- (void)dealloc {
-    if (_writer) dispatch_release(_writer);
-    if (_opened) dispatch_release(_opened);
 }
 - (NSInteger)maximumMessageSize { return _maxSize; }
 - (void)setMaximumMessageSize:(NSInteger)n { _maxSize = n; }
@@ -102,7 +99,6 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
             @synchronized(self) { _response = resp; }
         }
         [self _bn_fail:e];
-        dispatch_semaphore_signal(_opened);
         [self _bn_finishWithData:nil location:nil error:e];
         return;
     }
@@ -115,7 +111,7 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
     NSString *proto = protocol ? @(protocol) : nil;
     free(protocol);
     @synchronized(self) { _open = YES; }
-    dispatch_semaphore_signal(_opened);
+    [self _bn_writeOn];
     id d = [self _bn_delegateFor:@selector(URLSession:webSocketTask:didOpenWithProtocol:)];
     if (d) [s _bn_onDelegateQueue:^{ [d URLSession:s webSocketTask:self didOpenWithProtocol:proto]; }];
 
@@ -176,10 +172,12 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
     NSError *pending = end ?: [NSError errorWithDomain:NSPOSIXErrorDomain code:57
                                               userInfo:@{NSLocalizedDescriptionKey : @"Socket is not connected"}];
     [self _bn_fail:pending];
-    dispatch_sync(_writer, ^{
-        bitten_ws_free(self->_ws);
-        self->_ws = NULL;
-    });
+    [_writes lock];
+    if (_writing) bitten_ws_stop(ws);
+    while (_writing) [_writes wait];
+    @synchronized(self) { _ws = NULL; }
+    [_writes unlock];
+    bitten_ws_free(ws);
     NSError *completion = end;
     if (_cancelled && _closeCode == NSURLSessionWebSocketCloseCodeInvalid)
         completion = BNURLError(NSURLErrorCancelled, req.URL, nil);
@@ -211,6 +209,7 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
     NSURLSession *s = _sessionWhileRunning ?: _session;
     for (BNWSReceive h in waiting) [s _bn_onDelegateQueue:^{ h(nil, e); }];
     for (void (^p)(NSError *) in pongs) [s _bn_onDelegateQueue:^{ p(e); }];
+    [self _bn_writeOn];
 }
 
 - (void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage *, NSError *))handler {
@@ -231,16 +230,39 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
     [s _bn_onDelegateQueue:^{ handler(m, e); }];
 }
 
+/* Makes the sends there are, once the handshake is over, on a thread that
+ * lasts as long as there are any: the other side may keep one waiting. */
+- (void)_bn_writeOn {
+    @synchronized(self) {
+        if (!_open && !_failure) return;
+    }
+    [_writes lock];
+    BOOL start = !_writing && _outbox.count;
+    if (start) _writing = YES;
+    [_writes unlock];
+    if (!start) return;
+    dispatch_block_t work = ^{
+        for (;;) @autoreleasepool {
+            dispatch_block_t next = nil;
+            [self->_writes lock];
+            if (self->_outbox.count) {
+                next = self->_outbox[0];
+                [self->_outbox removeObjectAtIndex:0];
+            } else {
+                self->_writing = NO;
+                [self->_writes broadcast];
+            }
+            [self->_writes unlock];
+            if (!next) return;
+            next();
+        }
+    };
+    if (BNOnOwnThread(work)) dispatch_async(dispatch_get_global_queue(0, 0), work);
+}
 /* Sends wait for the handshake, then go out in order. */
 - (void)_bn_write:(int)opcode data:(NSData *)data completion:(void (^)(NSError *))completion {
     NSURLSession *s = _sessionWhileRunning ?: _session;
-    dispatch_async(_writer, ^{
-        BOOL needWait;
-        @synchronized(self) { needWait = !self->_open && !self->_failure; }
-        if (needWait) {
-            dispatch_semaphore_wait(self->_opened, DISPATCH_TIME_FOREVER);
-            dispatch_semaphore_signal(self->_opened);
-        }
+    dispatch_block_t send = ^{
         NSError *e = nil;
         @synchronized(self) {
             if (self->_failure) e = self->_failure;
@@ -252,7 +274,11 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
             else self->_sent += (int64_t)data.length;
         }
         if (completion) [s _bn_onDelegateQueue:^{ completion(e); }];
-    });
+    };
+    [_writes lock];
+    [_outbox addObject:[send copy]];
+    [_writes unlock];
+    [self _bn_writeOn];
 }
 - (void)sendMessage:(NSURLSessionWebSocketMessage *)message completionHandler:(void (^)(NSError *))completionHandler {
     if (message.type == NSURLSessionWebSocketMessageTypeString)
@@ -298,7 +324,6 @@ typedef void (^BNWSReceive)(NSURLSessionWebSocketMessage *, NSError *);
         return;
     }
     [self _bn_fail:BNURLError(NSURLErrorCancelled, _currentRequest.URL, nil)];
-    dispatch_semaphore_signal(_opened);
     [super cancel];
 }
 @end

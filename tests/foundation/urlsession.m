@@ -217,6 +217,12 @@ int main(void) {
     CHECK(r.error.code == NSURLErrorCannotConnectToHost && !r.data);
     CHECK([r.error.userInfo[NSURLErrorFailingURLStringErrorKey] isEqual:@"http://127.0.0.1:1/"]);
 
+    /* a proxy's answer is not the server's */
+    setenv("https_proxy", base.UTF8String, 1);
+    r = fetch(s, [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://nowhere.invalid/"]]);
+    unsetenv("https_proxy");
+    CHECK(!r.response && [r.error.domain isEqual:NSURLErrorDomain] && r.error.code != NSURLErrorCannotFindHost);
+
     /* a timeout */
     NSMutableURLRequest *slow = [NSMutableURLRequest requestWithURL:U(@"/slow")];
     slow.timeoutInterval = 1;
