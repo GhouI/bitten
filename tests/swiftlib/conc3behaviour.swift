@@ -54,6 +54,8 @@ actor OnQueue {
   nonisolated func bumpFromTheQueue() -> Int { return assumeIsolated { me in me.n += 1; return me.n } }
 }
 
+func ranks() -> String { return "\(Task.currentPriority.rawValue)/\(Task.basePriority!.rawValue)" }
+
 func conc3Cases() async -> [String] {
   var out: [String] = []
   func add(_ s: String) { out.append(s) }
@@ -119,6 +121,54 @@ func conc3Cases() async -> [String] {
   low.escalatePriority(to: .medium)
   gate.continuation.finish()
   add("escalated \(await low.value) \(raised.value)")
+
+  // a child runs at its parent's priority, whatever it asked for itself
+  for p in [TaskPriority.background, .medium, .high] {
+    let seen = Box("")
+    let gate = AsyncStream<Void>.makeStream()
+    // nobody awaits this one, which would raise it
+    Task.detached(priority: p) {
+      var s = "self \(ranks())"
+      for q in [nil, .low, .high] as [TaskPriority?] {
+        s += await withTaskGroup(of: String.self) { g in
+          g.addTask(priority: q) { ranks() }
+          return " \(q?.rawValue ?? 0): \(await g.next()!)"
+        }
+      }
+      async let mine = ranks()
+      s += " let: \(await mine)"
+      seen.change { $0 = s }
+      gate.continuation.finish()
+    }
+    for await _ in gate.stream {}
+    add("children of \(p.rawValue) \(seen.value)")
+  }
+  // a raise while children are being made reaches every one of them
+  var behind = 0
+  for i in 0..<3000 {
+    let gate = AsyncStream<Void>.makeStream()
+    let began = Box(false)
+    let parent = Task.detached(priority: .low) { () -> Int in
+      await withTaskGroup(of: Bool.self) { g in
+        began.change { $0 = true }
+        for _ in 0..<8 {
+          g.addTask {
+            for await _ in gate.stream {}
+            return Task.currentPriority >= .high
+          }
+        }
+        var n = 0
+        for await raised in g where !raised { n += 1 }
+        return n
+      }
+    }
+    while !began.value {}
+    for _ in 0..<(i % 200) { _ = began.value }
+    parent.escalatePriority(to: .high)
+    gate.continuation.finish()
+    behind += await parent.value
+  }
+  add("children behind their parent \(behind)")
 
   // tasks that begin before the call returns
   let order = Box<[String]>([])
@@ -199,6 +249,10 @@ let expected_conc3behaviour: [String] = [
   "discarding waits quietly true",
   "nextResult [\"1\", \"failed\"]",
   "escalated true [\"17>25\"]",
+  "children of 9 self 9/9 0: 9/9 17: 9/17 25: 9/25 let: 9/9",
+  "children of 21 self 21/21 0: 21/21 17: 21/17 25: 21/25 let: 21/21",
+  "children of 25 self 25/25 0: 25/25 17: 25/17 25: 25/25 let: 25/25",
+  "children behind their parent 0",
   "immediate [\"task\", \"caller\", \"later\"]",
   "immediate child [\"child\", \"body\"]",
   "assumed on the queue 42 43 false",

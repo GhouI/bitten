@@ -38,6 +38,16 @@ struct Box { dynamic var size: Int { return 3 } }
 @_dynamicReplacement(for: greeting(_:)) func newGreeting(_ n: Int) -> String { return "second, was " + greeting(n + 1) }
 extension Box { @_dynamicReplacement(for: size) var newSize: Int { return size * 10 } }
 
+/// The value as each integer type holds it, exactly or cut off at the point.
+func whole<S: BinaryFloatingPoint>(_ v: S) -> String {
+  func n<T: FixedWidthInteger>(_: T.Type) -> String { return T(exactly: v).map { "\($0)" } ?? "nil" }
+  let cut = v > -1.7e38 && v < 1.7e38 ? "\(Int128(v))" : "-"
+  let positive = v > -1 && v < 3.4e38 ? "\(UInt128(v))" : "-"
+  return "\(v) \(n(Int128.self)) \(n(UInt128.self)) \(n(Int64.self)) \(n(UInt64.self)) \(n(Int8.self)) \(cut) \(positive)"
+}
+
+@inline(never) func short<T: FixedWidthInteger>(_ v: Double, _: T.Type) -> T { return T(v) }
+
 func std3Cases() -> [String] {
   var out: [String] = []
   func add(_ s: String) { out.append(s) }
@@ -83,6 +93,16 @@ func std3Cases() -> [String] {
   let raw = UnsafeRawPointer(bitPattern: 0x1f0)!, none: UnsafeMutablePointer<Int>? = nil
   add("\(raw) \(OpaquePointer(raw)) \(raw.assumingMemoryBound(to: Int.self)) \(none as Any) \(Mirror(reflecting: raw).children.map { "\($0.label!)=\($0.value)" })")
   add("\(UnsafeRawBufferPointer(start: raw, count: 3)) \(UnsafeBufferPointer<Int>(start: nil, count: 0)) \(UnsafeMutableBufferPointer(start: UnsafeMutablePointer<Int>(bitPattern: 64), count: 2))")
+  // integers wider than 64 bits, from and to floating point
+  let near63: [Double] = [1.2e19, -1.2e19, 0x1p63, -0x1p63, -0x1.0000000000001p63, 0x1p64, -0x1p64, 3e30, -3e30]
+  let edges: [Double] = [0.5, -0.5, -0.999, -0.0, -1, 0x1p127, -0x1p127, 0x1p128, -1.8e38, .nan, .infinity, -.infinity]
+  for v in near63 + edges { add(whole(v)) }
+  for v in [-1.2e19, -3e30, 0x1p127, -0.75] as [Float] { add(whole(v)) }
+  add("\(short(-0.99, UInt8.self)) \(short(-0.001, UInt64.self)) \(short(-0x1p63, Int64.self))")
+  let one: Int128 = 1, q: Int128 = one << 64, half: Int128 = (one << 100) + (one << 47)
+  let wide: [Int128] = [q + 1, -q - 1, q + 3, q + 5, .max, .min, (one << 77) + (one << 24), half, half + 1, q + 2048, q + 2049, 2 * q - 1]
+  for i in wide { add("\(i) \(Double(i)) \(Float(i)) \(Float80(i)) \(Double(exactly: i) as Any) \(Float80(exactly: i) as Any)") }
+  add("\(Double(UInt128.max)) \(Float(UInt128.max)) \(Float80(UInt128.max))")
   return out
 }
 
@@ -148,6 +168,45 @@ let expected_std3behaviour: [String] = [
   "true",
   "0x00000000000001f0 0x00000000000001f0 0x00000000000001f0 nil [\"pointerValue=496\"]",
   "UnsafeRawBufferPointer(start: 0x00000000000001f0, count: 3) UnsafeBufferPointer(start: nil, count: 0) UnsafeMutableBufferPointer(start: 0x0000000000000040, count: 2)",
+  "1.2e+19 12000000000000000000 12000000000000000000 nil 12000000000000000000 nil 12000000000000000000 12000000000000000000",
+  "-1.2e+19 -12000000000000000000 nil nil nil nil -12000000000000000000 -",
+  "9.223372036854776e+18 9223372036854775808 9223372036854775808 nil 9223372036854775808 nil 9223372036854775808 9223372036854775808",
+  "-9.223372036854776e+18 -9223372036854775808 nil -9223372036854775808 nil nil -9223372036854775808 -",
+  "-9.223372036854778e+18 -9223372036854777856 nil nil nil nil -9223372036854777856 -",
+  "1.8446744073709552e+19 18446744073709551616 18446744073709551616 nil nil nil 18446744073709551616 18446744073709551616",
+  "-1.8446744073709552e+19 -18446744073709551616 nil nil nil nil -18446744073709551616 -",
+  "3e+30 2999999999999999778178897805312 2999999999999999778178897805312 nil nil nil 2999999999999999778178897805312 2999999999999999778178897805312",
+  "-3e+30 -2999999999999999778178897805312 nil nil nil nil -2999999999999999778178897805312 -",
+  "0.5 nil nil nil nil nil 0 0",
+  "-0.5 nil nil nil nil nil 0 0",
+  "-0.999 nil nil nil nil nil 0 0",
+  "-0.0 0 0 0 0 0 0 0",
+  "-1.0 -1 nil -1 nil -1 -1 -",
+  "1.7014118346046923e+38 nil 170141183460469231731687303715884105728 nil nil nil - 170141183460469231731687303715884105728",
+  "-1.7014118346046923e+38 -170141183460469231731687303715884105728 nil nil nil nil - -",
+  "3.402823669209385e+38 nil nil nil nil nil - -",
+  "-1.8e+38 nil nil nil nil nil - -",
+  "nan nil nil nil nil nil - -",
+  "inf nil nil nil nil nil - -",
+  "-inf nil nil nil nil nil - -",
+  "-1.2e+19 -11999999536803086336 nil nil nil nil -11999999536803086336 -",
+  "-3e+30 -2999999894026671207801419726848 nil nil nil nil -2999999894026671207801419726848 -",
+  "1.7014118e+38 nil 170141183460469231731687303715884105728 nil nil nil - 170141183460469231731687303715884105728",
+  "-0.75 nil nil nil nil nil 0 0",
+  "0 0 -9223372036854775808",
+  "18446744073709551617 1.8446744073709552e+19 1.8446744e+19 18446744073709551616.0 nil nil",
+  "-18446744073709551617 -1.8446744073709552e+19 -1.8446744e+19 -18446744073709551616.0 nil nil",
+  "18446744073709551619 1.8446744073709552e+19 1.8446744e+19 1.844674407370955162e+19 nil nil",
+  "18446744073709551621 1.8446744073709552e+19 1.8446744e+19 1.844674407370955162e+19 nil nil",
+  "170141183460469231731687303715884105727 1.7014118346046923e+38 1.7014118e+38 1.7014118346046923173e+38 nil nil",
+  "-170141183460469231731687303715884105728 -1.7014118346046923e+38 -1.7014118e+38 -1.7014118346046923173e+38 Optional(-1.7014118346046923e+38) Optional(-1.7014118346046923173e+38)",
+  "151115727451828663615488 1.5111572745182865e+23 1.5111573e+23 1.5111572745182866362e+23 nil Optional(1.5111572745182866362e+23)",
+  "1267650600228229542234191560704 1.2676506002282294e+30 1.2676506e+30 1.2676506002282295422e+30 nil Optional(1.2676506002282295422e+30)",
+  "1267650600228229542234191560705 1.2676506002282297e+30 1.2676506e+30 1.2676506002282295422e+30 nil nil",
+  "18446744073709553664 1.8446744073709552e+19 1.8446744e+19 1.8446744073709553664e+19 nil Optional(1.8446744073709553664e+19)",
+  "18446744073709553665 1.8446744073709556e+19 1.8446744e+19 1.8446744073709553664e+19 nil nil",
+  "36893488147419103231 3.6893488147419103e+19 3.689349e+19 3.6893488147419103232e+19 nil nil",
+  "3.402823669209385e+38 inf 3.4028236692093846346e+38",
 ]
 
 @_silgen_name("swl_std3behaviour_all") public func stdlibAll() -> Int {

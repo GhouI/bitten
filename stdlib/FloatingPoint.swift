@@ -295,7 +295,8 @@ extension BinaryFloatingPoint {
 extension BinaryFloatingPoint where RawSignificand: FixedWidthInteger {
   /// Conversion from any binary integer, rounded to nearest even, and
   /// whether it was exact. Integers of up to 64 bits are exact in Float80,
-  /// so they are rounded once; wider ones keep a sticky bit.
+  /// so they are rounded once; wider ones keep a sticky bit, or are rounded
+  /// here when the result is as wide as Float80.
   public static func _convert<Source: BinaryInteger>(from source: Source) -> (value: Self, exact: Bool) {
     let negative = source < (0 as Source)
     var wide: Float80
@@ -308,11 +309,21 @@ extension BinaryFloatingPoint where RawSignificand: FixedWidthInteger {
       let magnitude = source.magnitude
       let shift = magnitude._binaryLogarithm() - 63
       var top = UInt64(truncatingIfNeeded: magnitude >> shift)
-      if (magnitude & ((1 as Source.Magnitude) << shift - 1)) != (0 as Source.Magnitude) {
-        top |= 1
+      let rest = magnitude & ((1 as Source.Magnitude) << shift - 1)
+      var carry = false
+      if rest != (0 as Source.Magnitude) {
         exact = false
+        if significandBitCount < 63 {
+          top |= 1
+        } else {
+          // As wide as `top`: this is the only rounding there will be.
+          let half = (1 as Source.Magnitude) << (shift - 1)
+          if rest > half || (rest == half && top & 1 != 0) { carry = true }
+        }
       }
-      wide = Float80(sign: negative ? .minus : .plus, exponent: shift, significand: Float80(top))
+      wide = Float80(top)
+      if carry { wide = top == UInt64.max ? wide + 1 : Float80(top &+ 1) }
+      wide = Float80(sign: negative ? .minus : .plus, exponent: shift, significand: wide)
     }
     let value = Self(wide)
     return (value, exact && Float80(_exactly: value) == wide)
@@ -366,7 +377,10 @@ extension FixedWidthInteger {
     let negative = t < 0
     let e = t.exponent
     let m = t._explicitSignificand
-    if e < 64 {
+    if negative && !Self.isSigned { return (nil, exact) }
+    // From 2^63 on, a type wider than Int64 can hold values of either sign
+    // that Int64 cannot.
+    if e < 63 || (e == 63 && Self.bitWidth <= 64) {
       let magnitude = m &>> UInt64(truncatingIfNeeded: 63 - e)
       if negative {
         if magnitude > (1 as UInt64) &<< 63 { return (nil, exact) }
