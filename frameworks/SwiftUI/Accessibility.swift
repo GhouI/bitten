@@ -90,9 +90,20 @@ public struct AccessibilityTechnologies: SetAlgebra, Sendable {
 /// Which element an assistive technology is on. None runs here, so the
 /// state is that of no focus, and asking for the focus finds nobody to
 /// give it: it stays as it is.
-@propertyWrapper
+@propertyWrapper @frozen
 public struct AccessibilityFocusState<Value: Hashable>: DynamicProperty {
-  private let unfocused: Value
+  // Programs copy these themselves, in macOS's order: the technologies, the
+  // value, where it is kept (nowhere) and the value it resets to.
+  @usableFromInline internal var _technologies: AccessibilityTechnologies?
+  @usableFromInline internal var _value: Value
+  @usableFromInline internal var _location: AnyLocation<Value>?
+  @usableFromInline internal var _reset: Value
+  private init(_ technologies: AccessibilityTechnologies?, _ value: Value) {
+    _technologies = technologies
+    _value = value
+    _location = nil
+    _reset = value
+  }
   @propertyWrapper
   public struct Binding {
     fileprivate let unfocused: Value
@@ -103,14 +114,14 @@ public struct AccessibilityFocusState<Value: Hashable>: DynamicProperty {
     public var projectedValue: Binding { return self }
   }
   public var wrappedValue: Value {
-    get { return unfocused }
+    get { return _value }
     nonmutating set {}
   }
-  public var projectedValue: Binding { return Binding(unfocused: unfocused) }
-  public init() where Value == Bool { unfocused = false }
-  public init(for technologies: AccessibilityTechnologies) where Value == Bool { unfocused = false }
-  public init<T: Hashable>() where Value == T? { unfocused = nil }
-  public init<T: Hashable>(for technologies: AccessibilityTechnologies) where Value == T? { unfocused = nil }
+  public var projectedValue: Binding { return Binding(unfocused: _value) }
+  public init() where Value == Bool { self.init(nil, false) }
+  public init(for technologies: AccessibilityTechnologies) where Value == Bool { self.init(technologies, false) }
+  public init<T: Hashable>() where Value == T? { self.init(nil, nil) }
+  public init<T: Hashable>(for technologies: AccessibilityTechnologies) where Value == T? { self.init(technologies, nil) }
 }
 extension View {
   public func accessibilityFocused(_ condition: AccessibilityFocusState<Bool>.Binding) -> some View { return self }

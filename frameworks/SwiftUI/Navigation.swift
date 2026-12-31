@@ -518,14 +518,27 @@ public struct _AsyncImageDefault: View {
 
 /// The first of its views whose ideal size fits the space offered (along
 /// the given axes), or the last.
+@frozen
 public struct ViewThatFits<Content: View>: View {
-  let axes: Axis.Set
-  let content: Content
-  public init(in axes: Axis.Set = [.horizontal, .vertical], @ViewBuilder content: () -> Content) {
-    self.axes = axes
-    self.content = content()
+  @usableFromInline internal var _tree: _VariadicView.Tree<_SizeFittingRoot, Content>
+  @inlinable public init(in axes: Axis.Set = [.horizontal, .vertical], @ViewBuilder content: () -> Content) {
+    _tree = .init(_SizeFittingRoot(axes: axes)) { content() }
   }
-  public var body: some View { _ViewThatFitsLayout(axes: axes) { content } }
+  public typealias Body = Never
+  public var body: Never { return fatalError("ViewThatFits has no body") }
+  nonisolated public static func _makeView(view: _GraphValue<ViewThatFits>, inputs: _ViewInputs) -> _ViewOutputs {
+    return _VariadicView.Tree<_SizeFittingRoot, Content>._makeView(view: view[\._tree], inputs: inputs)
+  }
+}
+/// Shows the first of its children that fits. (Programs make this
+/// themselves: ViewThatFits is inlined into them.)
+@frozen
+public struct _SizeFittingRoot: _StackRoot, _VariadicView_UnaryViewRoot {
+  @usableFromInline internal var axes: Axis.Set
+  @inlinable internal init(axes: Axis.Set) { self.axes = axes }
+  internal func makeNode(_ children: [_ViewNode], environment: EnvironmentValues) -> _ViewNode {
+    return _CustomLayoutNode(layout: _ViewThatFitsLayout(axes: axes), environment: environment, children: children)
+  }
 }
 
 struct _ViewThatFitsLayout: Layout {

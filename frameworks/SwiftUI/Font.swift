@@ -135,4 +135,5 @@ public struct Font: Hashable, Sendable {
     hasher.combine(provider.weight)
   }
   internal var _size: CGFloat { return provider.size }
+  internal func _scaled(_ scale: CGFloat) -> Font { return with(size: provider.size * scale) }
 }

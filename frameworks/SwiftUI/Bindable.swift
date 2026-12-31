@@ -153,6 +153,45 @@ extension AppStorage {
   }
 }
 
+/// A default that may not be there: nil then, and written as nil it goes.
+extension AppStorage {
+  private init<W>(_optional key: String, _ store: UserDefaults?, read: @escaping (UserDefaults, String) -> W?,
+                  write: @escaping (UserDefaults, String, W) -> Void) where Value == W? {
+    _location = _AppStorageLocation(key: key, store: store, dflt: nil,
+                                    read: { d, k in d.object(forKey: k) == nil ? nil : .some(read(d, k)) },
+                                    write: { d, k, v in if let v = v { write(d, k, v) } else { d.removeObject(forKey: k) } })
+  }
+  public init<R: RawRepresentable>(_ key: String, store: UserDefaults? = nil) where Value == R?, R.RawValue == String {
+    self.init(_optional: key, store, read: { $0.string(forKey: $1).flatMap(R.init(rawValue:)) }, write: { $0.set($2.rawValue, forKey: $1) })
+  }
+  public init<R: RawRepresentable>(_ key: String, store: UserDefaults? = nil) where Value == R?, R.RawValue == Int {
+    self.init(_optional: key, store, read: { R(rawValue: $0.integer(forKey: $1)) }, write: { $0.set($2.rawValue, forKey: $1) })
+  }
+  public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == URL {
+    _location = _AppStorageLocation(key: key, store: store, dflt: wrappedValue, read: { $0.url(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+  }
+}
+extension AppStorage where Value: ExpressibleByNilLiteral {
+  public init(_ key: String, store: UserDefaults? = nil) where Value == Bool? {
+    self.init(_optional: key, store, read: { $0.bool(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+  }
+  public init(_ key: String, store: UserDefaults? = nil) where Value == Int? {
+    self.init(_optional: key, store, read: { $0.integer(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+  }
+  public init(_ key: String, store: UserDefaults? = nil) where Value == Double? {
+    self.init(_optional: key, store, read: { $0.double(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+  }
+  public init(_ key: String, store: UserDefaults? = nil) where Value == String? {
+    self.init(_optional: key, store, read: { $0.string(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+  }
+  public init(_ key: String, store: UserDefaults? = nil) where Value == URL? {
+    self.init(_optional: key, store, read: { $0.url(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+  }
+  public init(_ key: String, store: UserDefaults? = nil) where Value == Data? {
+    self.init(_optional: key, store, read: { $0.data(forKey: $1) }, write: { $0.set($2, forKey: $1) })
+  }
+}
+
 @frozen @propertyWrapper
 public struct Namespace: DynamicProperty {
   @usableFromInline var id: Int

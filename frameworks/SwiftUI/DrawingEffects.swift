@@ -11,6 +11,8 @@ internal final class _DrawEffectNode: _ViewNode {
   /// Extra pixels around its content's drawn bounds (e.g. shadow/blur).
   var margin: CGFloat = 0
   var asLayer = false
+  /// Draws over the content, in its layer.
+  var finish: ((CGContext, CGRect) -> Void)?
   init(content: _ViewNode, environment: EnvironmentValues, apply: @escaping (CGContext, CGRect) -> Bool) {
     self.apply = apply
     super.init(environment: environment, children: [content])
@@ -28,6 +30,7 @@ internal final class _DrawEffectNode: _ViewNode {
     if apply(context, frame) {
       if asLayer { CGContextBeginTransparencyLayer(context, nil) }
       children[0].draw(context)
+      finish?(context, frame)
       if asLayer { CGContextEndTransparencyLayer(context) }
     }
     CGContextRestoreGState(context)
@@ -37,6 +40,8 @@ internal final class _DrawEffectNode: _ViewNode {
 internal protocol _DrawingModifier: ViewModifier where Body == Never {
   /// Changes `context` for the content; false skips drawing it.
   func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool
+  /// Draws over the content, before its layer ends.
+  func finish(_ context: CGContext, _ frame: CGRect)
   /// Whether the content is shown at all (hit testing skips it if not).
   var _shows: Bool { get }
   /// Extra pixels this effect can draw outside its content's bounds.
@@ -45,6 +50,7 @@ internal protocol _DrawingModifier: ViewModifier where Body == Never {
   var _drawsAsLayer: Bool { get }
 }
 extension _DrawingModifier {
+  func finish(_ context: CGContext, _ frame: CGRect) {}
   var _shows: Bool { return true }
   var _drawnMargin: CGFloat { return 0 }
   var _drawsAsLayer: Bool { return false }
@@ -57,6 +63,7 @@ extension _DrawingModifier {
     node.hitTestable = m._shows
     node.margin = m._drawnMargin
     node.asLayer = m._drawsAsLayer
+    if m._drawsAsLayer { node.finish = { m.finish($0, $1) } }
     return _ViewOutputs(node)
   }
   public func body(content: Content) -> Never { fatalError("no body") }
@@ -132,6 +139,20 @@ public struct _ClipEffect<ClipShape: Shape>: _DrawingModifier {
   }
 }
 
+/// White (or, below 0, black) laid over what is drawn, as far as `amount`.
+@frozen
+public struct _BrightnessEffect: _DrawingModifier, Equatable {
+  public var amount: Double
+  @inlinable public init(amount: Double) { self.amount = amount }
+  func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool { return true }
+  var _drawsAsLayer: Bool { return amount != 0 }
+  func finish(_ context: CGContext, _ frame: CGRect) {
+    let level: CGFloat = amount > 0 ? 1 : 0
+    CGContextSetBlendMode(context, .sourceAtop)
+    CGContextSetRGBFillColor(context, level, level, level, CGFloat(min(1, Swift.abs(amount))))
+    CGContextFillRect(context, frame.insetBy(dx: -64, dy: -64))
+  }
+}
 @frozen
 public struct _SaturationEffect: _DrawingModifier, Equatable {
   public var amount: Double

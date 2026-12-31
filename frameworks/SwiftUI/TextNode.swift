@@ -2,6 +2,7 @@
 
 import CoreGraphics
 import CoreText
+import Foundation
 
 /// Text layout without glyph outlines: each character is a fixed fraction
 /// of the point size wide. Drawing goes through CoreText when the target
@@ -21,10 +22,55 @@ internal final class _TextNode: _ViewNode {
     super.init(environment: environment)
   }
   var lineHeight: CGFloat { return _TextRenderer.metrics(font).lineHeight }
+  /// From the top of a line to the top of the next.
+  var lineAdvance: CGFloat { return lineHeight + Swift.max(0, environment.lineSpacing) }
+
+  /// This text at other sizes, down to the smallest it may have.
+  private var scaled: [_TextNode] = []
+  /// The text at the largest size it fits its room at (itself, unless it
+  /// may scale down), or the smallest it may have.
+  private func fitting(_ width: CGFloat?, _ height: CGFloat?) -> _TextNode {
+    let least = Swift.max(0.01, environment.minimumScaleFactor)
+    guard least < 1, !string.isEmpty, width != nil || height != nil else { return self }
+    if scaled.isEmpty {
+      var scale: CGFloat = 0.95
+      while scale > least + 0.001 {
+        scaled.append(atScale(scale))
+        scale -= 0.05
+      }
+      scaled.append(atScale(least))
+    }
+    return ([self] + scaled).first { $0.fits(width, height) } ?? scaled[scaled.count - 1]
+  }
+  private func fits(_ width: CGFloat?, _ height: CGFloat?) -> Bool {
+    let ls = lines(in: width, limited: false)
+    if let limit = environment.lineLimit, ls.count > Swift.max(1, limit) { return false }
+    if let h = height, self.height(ls.count) > h + 0.5 { return false }
+    guard let w = width else { return true }
+    return ls.allSatisfy { self.width(of: $0) <= w + 0.5 }
+  }
+  private func atScale(_ s: CGFloat) -> _TextNode {
+    var e = environment
+    e.minimumScaleFactor = 1
+    e.lineSpacing *= s
+    let t = _TextNode(string: string, font: font._scaled(s), paint: paint, environment: e)
+    t.runs = runs.map { $0.map { r in
+      var r = r
+      r.font = r.font._scaled(s)
+      r.tracking *= s
+      r.raised *= s
+      return r
+    } }
+    return t
+  }
+  private func height(_ lines: Int) -> CGFloat {
+    let n = Swift.max(lines, environment._leastLines ?? 0)
+    return n == 0 ? 0 : CGFloat(n) * lineAdvance - (lineAdvance - lineHeight)
+  }
   func width(of s: Substring) -> CGFloat {
     guard let runs else { return _TextRenderer.width(String(s), font: font) }
     var total: CGFloat = 0
-    for (part, run) in pieces(of: s, runs) { total += _TextRenderer.width(String(part), font: run.font) }
+    for (part, run) in pieces(of: s, runs) { total += _TextRenderer.width(String(part), font: run.font, tracking: run.tracking) }
     return total
   }
   /// A slice of the string cut where its runs change.
@@ -91,9 +137,11 @@ internal final class _TextNode: _ViewNode {
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     if string.isEmpty { return ._zero }
+    let t = fitting(proposal.width, proposal.height)
+    if t !== self { return t.measure(proposal) }
     let ls = lines(in: proposal.width)
     let w = ls.reduce(0) { max($0, width(of: $1)) }
-    return CGSize(width: proposal.width.map { min($0, w) } ?? w, height: CGFloat(ls.count) * lineHeight)
+    return CGSize(width: proposal.width.map { min($0, w) } ?? w, height: height(ls.count))
   }
   /// `line` cut to fit `width` with an ellipsis where the truncation mode
   /// says (or at the end when more text follows it).
@@ -121,7 +169,7 @@ internal final class _TextNode: _ViewNode {
   func index(at p: CGPoint) -> Int {
     let ls = lines(in: frame._width + 0.5)
     guard !ls.isEmpty else { return 0 }
-    let row = Swift.max(0, Swift.min(ls.count - 1, Int((p.y - frame._minY) / Swift.max(1, lineHeight))))
+    let row = Swift.max(0, Swift.min(ls.count - 1, Int((p.y - frame._minY) / Swift.max(1, lineAdvance))))
     let line = ls[row]
     let base = string.distance(from: string.startIndex, to: line.startIndex)
     let x = p.x - frame._minX
@@ -148,10 +196,16 @@ internal final class _TextNode: _ViewNode {
         CGContextSetRGBFillColor(context, 0.70, 0.84, 1.0, 1)
         CGContextFillRect(context, CGRect(_x: frame._minX + x0, y: y, width: Swift.max(x1 - x0, 1), height: lineHeight))
       }
-      y += lineHeight
+      y += lineAdvance
     }
   }
   override func draw(_ context: CGContext) {
+    let t = fitting(frame._width, frame._height)
+    if t !== self {
+      let h = Swift.min(frame._height, t.measure(ProposedViewSize(frame.size)).height)
+      t.frame = CGRect(_x: frame._minX, y: frame._minY + (frame._height - h) / 2, width: frame._width, height: h)
+      return t.draw(context)
+    }
     var y = frame._minY
     let ls = lines(in: frame._width + 0.5)
     if _TextSelection.node === self, let r = _TextSelection.range { drawSelection(r, lines: ls, in: context) }
@@ -170,9 +224,10 @@ internal final class _TextNode: _ViewNode {
         // run by run, each in its own font, colour and lines
         let ascent = _TextRenderer.metrics(font).ascent
         for (part, run) in pieces(of: raw, runs) {
-          let w = _TextRenderer.width(String(part), font: run.font)
+          let w = _TextRenderer.width(String(part), font: run.font, tracking: run.tracking)
           let p = run.paint ?? paint
-          _TextRenderer.draw(String(part), font: run.font, paint: p, at: CGPoint(x: x, y: y), lineHeight: lineHeight, in: context)
+          _TextRenderer.draw(String(part), font: run.font, paint: p, at: CGPoint(x: x, y: y - run.raised), lineHeight: lineHeight,
+                             tracking: run.tracking, in: context)
           if run.strikethrough {
             p.fill(CGPathCreateWithRect(CGRect(_x: x, y: y + (ascent * 0.62).rounded(), width: w, height: 1), nil), in: context)
           }
@@ -185,7 +240,7 @@ internal final class _TextNode: _ViewNode {
         _TextRenderer.draw(String(line), font: font, paint: paint, at: CGPoint(x: x, y: y),
                            lineHeight: lineHeight, in: context)
       }
-      y += lineHeight
+      y += lineAdvance
     }
   }
 }
@@ -201,7 +256,7 @@ internal enum _TextRenderer {
   /// A font as the caches know it: its face and size (cheap to make and
   /// hash, unlike a string with the size printed in it).
   struct FontKey: Hashable { let name: String; let size: CGFloat }
-  struct WidthKey: Hashable { let font: FontKey; let text: String }
+  struct WidthKey: Hashable { let font: FontKey; let text: String; var tracking: CGFloat = 0 }
   nonisolated(unsafe) static var fonts: [FontKey: CTFont] = [:]
   nonisolated(unsafe) static var widths: [WidthKey: CGFloat] = [:]
   nonisolated(unsafe) static var metricsCache: [FontKey: Metrics] = [:]
@@ -233,15 +288,15 @@ internal enum _TextRenderer {
   /// the context: views draw the same text frame after frame, and laying
   /// it out again each time was most of drawing it.
   nonisolated(unsafe) static var drawnLines: [WidthKey: CTLine] = [:]
-  static func drawnLine(_ s: String, font: Font) -> CTLine {
-    let key = WidthKey(font: key(font), text: s)
+  static func drawnLine(_ s: String, font: Font, tracking: CGFloat = 0) -> CTLine {
+    let key = WidthKey(font: key(font), text: s, tracking: tracking)
     if let l = drawnLines[key] { return l }
-    let l = line(s, font: font, color: nil, colorFromContext: true)
+    let l = line(s, font: font, color: nil, colorFromContext: true, tracking: tracking)
     if drawnLines.count > 4096 { drawnLines.removeAll() }
     drawnLines[key] = l
     return l
   }
-  static func line(_ s: String, font: Font, color: CGColor?, colorFromContext: Bool = false) -> CTLine {
+  static func line(_ s: String, font: Font, color: CGColor?, colorFromContext: Bool = false, tracking: CGFloat = 0) -> CTLine {
     var keys: [UnsafeRawPointer?] = [UnsafeRawPointer(Unmanaged.passUnretained(kCTFontAttributeName).toOpaque())]
     var values: [UnsafeRawPointer?] = [UnsafeRawPointer(Unmanaged.passUnretained(ctFont(font)).toOpaque())]
     if colorFromContext {
@@ -252,6 +307,12 @@ internal enum _TextRenderer {
       keys.append(UnsafeRawPointer(Unmanaged.passUnretained(kCTForegroundColorAttributeName).toOpaque()))
       values.append(UnsafeRawPointer(Unmanaged.passUnretained(c).toOpaque()))
     }
+    let kern = tracking as NSNumber
+    if tracking != 0 {
+      keys.append(UnsafeRawPointer(Unmanaged.passUnretained(kCTKernAttributeName).toOpaque()))
+      values.append(UnsafeRawPointer(Unmanaged.passUnretained(kern).toOpaque()))
+    }
+    defer { withExtendedLifetime(kern) {} }
     let n = keys.count
     let dict = keys.withUnsafeMutableBufferPointer { k in
       values.withUnsafeMutableBufferPointer { v in
@@ -274,20 +335,21 @@ internal enum _TextRenderer {
     metricsCache[key] = m
     return m
   }
-  static func width(_ s: String, font: Font) -> CGFloat {
+  static func width(_ s: String, font: Font, tracking: CGFloat = 0) -> CGFloat {
     if s.isEmpty { return 0 }
-    let key = WidthKey(font: key(font), text: s)
+    let key = WidthKey(font: key(font), text: s, tracking: tracking)
     if let w = widths[key] { return w }
-    let w = CGFloat(CTLineGetTypographicBounds(line(s, font: font, color: nil), nil, nil, nil)).rounded(.up)
+    let w = CGFloat(CTLineGetTypographicBounds(line(s, font: font, color: nil, tracking: tracking), nil, nil, nil)).rounded(.up)
     if widths.count > 65536 { widths.removeAll() }
     widths[key] = w
     return w
   }
   /// Draws `s` with its top-left at `p` in a flipped context.
-  static func draw(_ s: String, font: Font, paint: _Paint, at p: CGPoint, lineHeight: CGFloat, in context: CGContext) {
+  static func draw(_ s: String, font: Font, paint: _Paint, at p: CGPoint, lineHeight: CGFloat, tracking: CGFloat = 0,
+                   in context: CGContext) {
     guard !s.isEmpty, paint.a > 0 else { return }
     let color = CGColorCreateSRGB(paint.r, paint.g, paint.b, paint.a)
-    let l = drawnLine(s, font: font)
+    let l = drawnLine(s, font: font, tracking: tracking)
     let m = metrics(font)
     CGContextSaveGState(context)
     CGContextSetFillColorWithColor(context, color)

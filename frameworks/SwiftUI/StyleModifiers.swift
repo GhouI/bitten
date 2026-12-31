@@ -316,9 +316,6 @@ extension View {
   public func disabled(_ disabled: Bool) -> some View {
     return transformEnvironment(\.isEnabled) { e in if disabled { e = false } }
   }
-  public func lineLimit(_ number: Int?) -> some View {
-    return environment(\.lineLimit, number)
-  }
   public func multilineTextAlignment(_ alignment: TextAlignment) -> some View {
     return environment(\.multilineTextAlignment, alignment)
   }

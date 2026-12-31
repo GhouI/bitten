@@ -384,6 +384,7 @@ extension View {
   public func cornerRadius(_ radius: CGFloat, antialiased: Bool = true) -> some View {
     return clipShape(RoundedRectangle(cornerRadius: radius), style: FillStyle(antialiased: antialiased))
   }
+  @inlinable public func brightness(_ amount: Double) -> some View { return modifier(_BrightnessEffect(amount: amount)) }
   public func saturation(_ amount: Double) -> some View { return modifier(_SaturationEffect(amount: amount)) }
   public func grayscale(_ amount: Double) -> some View { return modifier(_GrayscaleEffect(amount: amount)) }
   public func blendMode(_ blendMode: BlendMode) -> some View { return modifier(_BlendModeEffect(blendMode: blendMode)) }

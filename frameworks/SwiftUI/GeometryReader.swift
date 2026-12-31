@@ -15,17 +15,75 @@ extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace {
   public static func named<N: Hashable>(_ name: N) -> NamedCoordinateSpace { return NamedCoordinateSpace(name: AnyHashable(name)) }
 }
 extension View {
-  public func coordinateSpace(_ name: NamedCoordinateSpace) -> some View { return self }
-  public func coordinateSpace<T: Hashable>(name: T) -> some View { return self }
+  public func coordinateSpace(_ name: NamedCoordinateSpace) -> some View { return modifier(_CoordinateSpaceModifier(name: name.name)) }
+  @inlinable public func coordinateSpace<T: Hashable>(name: T) -> some View { return modifier(_CoordinateSpaceModifier(name: name)) }
+}
+
+/// Names the view's coordinate space for the views inside it. (Programs
+/// make this themselves.)
+@frozen
+public struct _CoordinateSpaceModifier<Name: Hashable>: ViewModifier {
+  public var name: Name
+  @inlinable public init(name: Name) { self.name = name }
+  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let name = modifier.value.name, any = AnyHashable(name)
+    let space = inputs.base.context.store(inputs.base.path + "#space") { _NamedSpace() }
+    space.name = any.base as? AnyHashable ?? any
+    var inside = inputs
+    inside.environment._namedSpaces.append(space)
+    let content = body(_Graph(), inside).node
+    return _ViewOutputs(_SpaceNode(space: space, content: content, environment: inputs.environment))
+  }
+  public func body(content: Content) -> Never { fatalError("no body") }
+  public typealias Body = Never
+}
+/// A named space, and where its view was last placed.
+internal final class _NamedSpace: Equatable {
+  var name = AnyHashable(0)
+  var frame = CGRect._zero
+  static func == (a: _NamedSpace, b: _NamedSpace) -> Bool { return a === b }
+}
+internal final class _SpaceNode: _ViewNode {
+  let space: _NamedSpace
+  init(space: _NamedSpace, content: _ViewNode, environment: EnvironmentValues) {
+    self.space = space
+    super.init(environment: environment, children: [content])
+  }
+  override func place(in rect: CGRect) {
+    space.frame = rect
+    super.place(in: rect)
+  }
+}
+struct _NamedSpacesKey: EnvironmentKey { static let defaultValue: [_NamedSpace] = [] }
+extension EnvironmentValues {
+  internal var _namedSpaces: [_NamedSpace] {
+    get { return self[_NamedSpacesKey.self] }
+    set { self[_NamedSpacesKey.self] = newValue }
+  }
 }
 
 public struct GeometryProxy {
   let frameInHost: CGRect
+  var spaces: [_NamedSpace] = []
   public var size: CGSize { return frameInHost.size }
   public var safeAreaInsets: EdgeInsets { return EdgeInsets() }
   public func frame<S: CoordinateSpaceProtocol>(in space: S) -> CGRect {
     if space is LocalCoordinateSpace { return CGRect(origin: CGPoint(x: 0, y: 0), size: size) }
+    if let n = space as? NamedCoordinateSpace { return frame(named: n.name) }
     return frameInHost
+  }
+  public func frame(in coordinateSpace: CoordinateSpace) -> CGRect {
+    switch coordinateSpace {
+    case .local: return CGRect(origin: CGPoint(x: 0, y: 0), size: size)
+    case .global: return frameInHost
+    case .named(let name): return frame(named: name)
+    }
+  }
+  /// In the innermost space of that name; the whole window's with none.
+  private func frame(named name: AnyHashable) -> CGRect {
+    guard let s = spaces.last(where: { $0.name == name }) else { return frameInHost }
+    return CGRect(origin: CGPoint(x: frameInHost._minX - s.frame._minX, y: frameInHost._minY - s.frame._minY), size: size)
   }
   public func bounds(of space: NamedCoordinateSpace) -> CGRect? { return CGRect(origin: CGPoint(x: 0, y: 0), size: size) }
 }
@@ -70,7 +128,7 @@ internal final class _GeometryNode: _ViewNode {
     // The old content stays alive until the new one is placed: placing can
     // run program code that still holds parts of it.
     let previous = children
-    let child = make(GeometryProxy(frameInHost: rect), inputs)
+    let child = make(GeometryProxy(frameInHost: rect, spaces: environment._namedSpaces), inputs)
     children = [child]
     defer { withExtendedLifetime(previous) {} }
     let s = child.measure(ProposedViewSize(rect.size))
@@ -92,7 +150,7 @@ public struct _GeometryActionModifier<Value: Equatable>: ViewModifier {
     let last = inputs.base.context.store(inputs.base.path + "#geo") { _Box<Value?>(nil) }
     let node = _CallbackNode(content: body(_Graph(), inputs).node, environment: inputs.environment)
     node.afterLayout = { n in
-      let v = m.value(GeometryProxy(frameInHost: n.frame))
+      let v = m.value(GeometryProxy(frameInHost: n.frame, spaces: n.environment._namedSpaces))
       if last.value != v {
         last.value = v
         _GraphHost.afterPlacement { m.action(v) }
@@ -120,7 +178,7 @@ internal struct _GeometryChangeModifier<Value: Equatable>: ViewModifier {
     let last = inputs.base.context.store(inputs.base.path + "#geo2") { _GeometryChangeBox<Value>() }
     let node = _CallbackNode(content: body(_Graph(), inputs).node, environment: inputs.environment)
     node.afterLayout = { n in
-      let v = m.value(GeometryProxy(frameInHost: n.frame))
+      let v = m.value(GeometryProxy(frameInHost: n.frame, spaces: n.environment._namedSpaces))
       let old = last.value
       if old != v {
         last.value = v

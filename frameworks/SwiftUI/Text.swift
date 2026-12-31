@@ -79,6 +79,9 @@ internal struct _TextRun {
   var paint: _Paint?
   var strikethrough = false
   var underline = false
+  /// Points added after each character, and what the characters are raised by.
+  var tracking: CGFloat = 0
+  var raised: CGFloat = 0
 }
 @usableFromInline
 internal class AnyTextModifier: @unchecked Sendable {}
@@ -242,6 +245,8 @@ public struct Text: Equatable, Sendable {
         case .weight(let w?): style.font = style.font.weight(w)
         case .italic: style.font = style.font.italic()
         case .color(let c?): style.paint = c.resolve(in: environment).paint
+        case .kerning(let x), .tracking(let x): style.tracking = x
+        case .baseline(let x): style.raised = x
         case .anyTextModifier(let m as _TextStyleModifier): style.paint = m.style._paint(in: environment)
         case .anyTextModifier(let d as _TextDecorationModifier):
           if d.underline { style.underline = true } else { style.strikethrough = true }
@@ -275,9 +280,9 @@ public struct Text: Equatable, Sendable {
         parts.append((String(a[run.range].characters), r))
       }
     }
-    collect(self, _TextRun(count: 0, font: environment.font ?? .body, paint: nil))
+    collect(self, _TextRun(count: 0, font: environment.font ?? .body, paint: nil, tracking: environment._tracking))
     let styled = parts.filter { !$0.0.isEmpty }
-    let decorated = styled.contains { $0.1.strikethrough || $0.1.underline }
+    let decorated = styled.contains { $0.1.strikethrough || $0.1.underline || $0.1.tracking != 0 || $0.1.raised != 0 }
     let string = styled.count == 1 ? styled[0].0 : styled.map { $0.0 }.joined()
     // one style throughout: the plain path
     if styled.count <= 1 && !rich && !decorated { return (string, nil) }
@@ -311,7 +316,18 @@ extension Text: View {
     let p = paint ?? ForegroundStyle()._paint(in: inputs.environment)
     // (The string comes with the runs: a localized key is looked up and
     // its Markdown read once.)
-    let resolved = t._resolvedText(in: inputs.environment)
+    var resolved = t._resolvedText(in: inputs.environment)
+    if let c = inputs.environment.textCase {
+      // (Upper case may have more characters: the runs are counted again.)
+      func cased(_ s: String) -> String { return c == .uppercase ? s.uppercased() : s.lowercased() }
+      var rest = Substring(resolved.string)
+      for i in (resolved.runs ?? []).indices {
+        let part = rest.prefix(resolved.runs![i].count)
+        rest = rest.dropFirst(part.count)
+        resolved.runs![i].count = cased(String(part)).count
+      }
+      resolved.string = cased(resolved.string)
+    }
     let node = _TextNode(string: resolved.string, font: font, paint: p, environment: inputs.environment)
     node.runs = resolved.runs
     return _ViewOutputs(node)
