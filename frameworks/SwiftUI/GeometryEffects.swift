@@ -13,7 +13,13 @@ public struct ProjectionTransform: Equatable, Sendable {
     m11 = t.a; m12 = t.b; m21 = t.c; m22 = t.d; m31 = t.tx; m32 = t.ty
   }
   public var isIdentity: Bool { return self == ProjectionTransform() }
-  var affine: CGAffineTransform { return CGAffineTransformMake(m11, m12, m21, m22, m31, m32) }
+  /// Without the part that narrows with distance.
+  var affine: CGAffineTransform {
+    let w = m33 == 0 ? 1 : m33
+    // The same at the origin's distance, turned the same way.
+    return CGAffineTransformMake((m11 - m31 / w * m13) / w, (m12 - m32 / w * m13) / w, (m21 - m31 / w * m23) / w,
+                                 (m22 - m32 / w * m23) / w, m31 / w, m32 / w)
+  }
 }
 
 public protocol GeometryEffect: Animatable, ViewModifier where Body == Never {

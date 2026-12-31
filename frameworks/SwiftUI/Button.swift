@@ -296,13 +296,19 @@ internal final class _ButtonNode: _ViewNode {
     let s = children[0].measure(inner)
     return CGSize(width: s.width + i.leading + i.trailing, height: max(s.height + i.top + i.bottom, style.hasBezel ? 22 : 0))
   }
-  override func place(in rect: CGRect) {
-    frame = rect
+  private func labelFrame(in rect: CGRect) -> CGRect {
     let i = insets
     let inner = CGRect(_x: rect._minX + i.leading, y: rect._minY + i.top, width: max(0, rect._width - i.leading - i.trailing),
                        height: max(0, rect._height - i.top - i.bottom))
     let s = children[0].measure(ProposedViewSize(inner.size))
-    children[0].place(in: CGRect(origin: Alignment.center.origin(of: s, in: inner), size: s))
+    return CGRect(origin: Alignment.center.origin(of: s, in: inner), size: s)
+  }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    return combinedGuide(key, [labelFrame(in: CGRect(origin: CGPoint(x: 0, y: 0), size: size))])
+  }
+  override func place(in rect: CGRect) {
+    frame = rect
+    children[0].place(in: labelFrame(in: rect))
   }
   override func draw(_ context: CGContext) {
     if style.hasBezel {

@@ -62,6 +62,7 @@ internal final class _ScrollNode: _ViewNode {
   let showsIndicators: Bool
   /// The frame, without the room that legacy scroll bars take.
   var shown = CGRect(x: 0, y: 0, width: 0, height: 0)
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? { return nil }
   /// The scroll bars there are now, over the content.
   var barNodes: [_PlatformViewNode] = []
   /// The list this scrolls: it gets the clicks beside its rows.

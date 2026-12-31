@@ -265,14 +265,21 @@ public protocol InsettableShape: Shape {
   func inset(by amount: CGFloat) -> InsetShape
 }
 extension Rectangle: InsettableShape {
-  public func inset(by amount: CGFloat) -> some InsettableShape { return _InsetRect(amount: amount) }
-}
-public struct _InsetRect: InsettableShape {
-  var amount: CGFloat
-  public func path(in rect: CGRect) -> Path { return Path(rect._insetBy(amount)) }
-  public func inset(by a: CGFloat) -> _InsetRect { return _InsetRect(amount: amount + a) }
-  public typealias AnimatableData = EmptyAnimatableData
-  public typealias Body = _ShapeView<_InsetRect, ForegroundStyle>
+  @inlinable public func inset(by amount: CGFloat) -> some InsettableShape { return _Inset(amount: amount) }
+  @frozen
+  public struct _Inset: InsettableShape {
+    public var amount: CGFloat
+    @inlinable public init(amount: CGFloat) { self.amount = amount }
+    public func path(in rect: CGRect) -> Path { return Path(rect._insetBy(amount)) }
+    @inlinable public func inset(by amount: CGFloat) -> Rectangle._Inset { return _Inset(amount: self.amount + amount) }
+    public var animatableData: CGFloat {
+      get { return amount }
+      set { amount = newValue }
+    }
+    public typealias AnimatableData = CGFloat
+    public typealias Body = _ShapeView<Rectangle._Inset, ForegroundStyle>
+    public typealias InsetShape = Rectangle._Inset
+  }
 }
 extension RoundedRectangle: InsettableShape {
   public func inset(by amount: CGFloat) -> RoundedRectangle._Inset { return _Inset(base: self, amount: amount) }
@@ -287,14 +294,41 @@ extension Circle._Inset: InsettableShape {
   public func inset(by a: CGFloat) -> Circle._Inset { return Circle._Inset(amount: amount + a) }
 }
 extension Capsule: InsettableShape {
-  public func inset(by amount: CGFloat) -> some InsettableShape { return _InsetCapsule(amount: amount) }
+  @inlinable public func inset(by amount: CGFloat) -> some InsettableShape { return _Inset(amount: amount) }
+  @frozen
+  public struct _Inset: InsettableShape {
+    public var amount: CGFloat
+    @inlinable public init(amount: CGFloat) { self.amount = amount }
+    public func path(in rect: CGRect) -> Path { return Capsule().path(in: rect._insetBy(amount)) }
+    @inlinable public func inset(by amount: CGFloat) -> Capsule._Inset { return _Inset(amount: self.amount + amount) }
+    public var animatableData: CGFloat {
+      get { return amount }
+      set { amount = newValue }
+    }
+    public typealias AnimatableData = CGFloat
+    public typealias Body = _ShapeView<Capsule._Inset, ForegroundStyle>
+    public typealias InsetShape = Capsule._Inset
+  }
 }
-public struct _InsetCapsule: InsettableShape {
-  var amount: CGFloat
-  public func path(in rect: CGRect) -> Path { return Capsule().path(in: rect._insetBy(amount)) }
-  public func inset(by a: CGFloat) -> _InsetCapsule { return _InsetCapsule(amount: amount + a) }
-  public typealias AnimatableData = EmptyAnimatableData
-  public typealias Body = _ShapeView<_InsetCapsule, ForegroundStyle>
+extension InsettableShape {
+  /// The shape's outline, wholly inside it.
+  @inlinable public func strokeBorder<S: ShapeStyle>(_ content: S, style: StrokeStyle, antialiased: Bool = true) -> some View {
+    return inset(by: style.lineWidth * 0.5).stroke(style: style).fill(content, style: FillStyle(antialiased: antialiased))
+  }
+  @inlinable public func strokeBorder(style: StrokeStyle, antialiased: Bool = true) -> some View {
+    return inset(by: style.lineWidth * 0.5).stroke(style: style).fill(style: FillStyle(antialiased: antialiased))
+  }
+  @inlinable public func strokeBorder<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
+    return strokeBorder(content, style: StrokeStyle(lineWidth: lineWidth), antialiased: antialiased)
+  }
+  @inlinable public func strokeBorder(lineWidth: CGFloat = 1, antialiased: Bool = true) -> some View {
+    return strokeBorder(style: StrokeStyle(lineWidth: lineWidth), antialiased: antialiased)
+  }
+}
+extension View {
+  @inlinable public func border<S: ShapeStyle>(_ content: S, width: CGFloat = 1) -> some View {
+    return overlay(Rectangle().strokeBorder(content, lineWidth: width))
+  }
 }
 
 @frozen
@@ -337,7 +371,7 @@ public struct _TrimmedShape<S: Shape>: Shape {
     self.startFraction = startFraction
     self.endFraction = endFraction
   }
-  public func path(in rect: CGRect) -> Path { return shape.path(in: rect) }
+  public func path(in rect: CGRect) -> Path { return shape.path(in: rect).trimmedPath(from: startFraction, to: endFraction) }
   public typealias AnimatableData = EmptyAnimatableData
   public typealias Body = _ShapeView<_TrimmedShape, ForegroundStyle>
 }
@@ -385,8 +419,6 @@ extension View {
     return clipShape(RoundedRectangle(cornerRadius: radius), style: FillStyle(antialiased: antialiased))
   }
   @inlinable public func brightness(_ amount: Double) -> some View { return modifier(_BrightnessEffect(amount: amount)) }
-  public func saturation(_ amount: Double) -> some View { return modifier(_SaturationEffect(amount: amount)) }
-  public func grayscale(_ amount: Double) -> some View { return modifier(_GrayscaleEffect(amount: amount)) }
   public func blendMode(_ blendMode: BlendMode) -> some View { return modifier(_BlendModeEffect(blendMode: blendMode)) }
   public func compositingGroup() -> some View { return modifier(_CompositingGroupEffect()) }
   public func geometryGroup() -> some View { return modifier(_GeometryGroupEffect()) }

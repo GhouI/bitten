@@ -164,9 +164,13 @@ public struct Path: Equatable, @unchecked Sendable {
       let w = min(rr.cornerSize.width, rr.rect._width / 2), h = min(rr.cornerSize.height, rr.rect._height / 2)
       return CGPathCreateWithRoundedRect(rr.rect, max(0, w), max(0, h), nil)
     case .stroked(let s):
-      return CGPathCreateCopyByStrokingPath(s.path.cgPath, nil, s.style.lineWidth, s.style.lineCap, s.style.lineJoin,
+      var line = s.path.cgPath
+      if s.style.dash.contains(where: { $0 > 0 }) {
+        line = s.style.dash.withUnsafeBufferPointer { CGPathCreateCopyByDashingPath(line, nil, s.style.dashPhase, $0.baseAddress!, $0.count) } ?? line
+      }
+      return CGPathCreateCopyByStrokingPath(line, nil, s.style.lineWidth, s.style.lineCap, s.style.lineJoin,
                                             s.style.miterLimit) ?? CGPathCreateMutable()
-    case .trimmed(let t): return t.path.cgPath
+    case .trimmed(let t): return _trimmed(t.path.cgPath, from: t.from, to: t.to)
     case .path(let box): return box.cg
     }
   }
@@ -258,6 +262,82 @@ public struct Path: Equatable, @unchecked Sendable {
     return Path(cgPath: .trimmed(TrimmedPath(path: self, from: from, to: to)))
   }
   private init(cgPath storage: Storage) { self.storage = storage }
+}
+
+/// The part of a path's length between two fractions of it.
+private func _trimmed(_ path: CGPath, from: CGFloat, to: CGFloat) -> CGPath {
+  let from = max(0, min(1, from)), to = max(0, min(1, to))
+  if from <= 0 && to >= 1 { return path }
+  let out = CGPathCreateMutable()
+  if from >= to { return out }
+  // Each piece as the points of a line or a cubic curve, with the length
+  // gone at even steps along it.
+  var pieces: [(points: [CGPoint], lengths: [CGFloat])] = []
+  var start = CGPoint(x: 0, y: 0), pen = start, total: CGFloat = 0
+  func between(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint { return CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+  func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { return ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot() }
+  /// The curve up to `t` and from there.
+  func split(_ p: [CGPoint], _ t: CGFloat) -> ([CGPoint], [CGPoint]) {
+    if p.count == 2 { let m = between(p[0], p[1], t); return ([p[0], m], [m, p[1]]) }
+    let a = between(p[0], p[1], t), b = between(p[1], p[2], t), c = between(p[2], p[3], t)
+    let d = between(a, b, t), e = between(b, c, t), m = between(d, e, t)
+    return ([p[0], a, d, m], [m, e, c, p[3]])
+  }
+  func add(_ p: [CGPoint]) {
+    var lengths: [CGFloat] = [0]
+    if p.count == 2 {
+      lengths.append(distance(p[0], p[1]))
+    } else {
+      var last = p[0]
+      for i in 1...32 {
+        let q = split(p, CGFloat(i) / 32).0[3]
+        lengths.append(lengths[i - 1] + distance(last, q))
+        last = q
+      }
+    }
+    total += lengths[lengths.count - 1]
+    pieces.append((p, lengths))
+    pen = p[p.count - 1]
+  }
+  CGPathApplyWithBlock(path) { e in
+    let p = e.pointee.points
+    switch e.pointee.type {
+    case .moveToPoint:
+      start = p[0]
+      pen = start
+    case .addLineToPoint: add([pen, p[0]])
+    case .addQuadCurveToPoint: add([pen, between(pen, p[0], 2.0 / 3), between(p[1], p[0], 2.0 / 3), p[1]])
+    case .addCurveToPoint: add([pen, p[0], p[1], p[2]])
+    case .closeSubpath:
+      if distance(pen, start) > 0 { add([pen, start]) }
+    default: break
+    }
+  }
+  let lo = from * total, hi = to * total
+  var gone: CGFloat = 0, at: CGPoint?
+  for (points, lengths) in pieces {
+    let whole = lengths[lengths.count - 1]
+    defer { gone += whole }
+    guard whole > 0, gone + whole > lo, gone < hi else { continue }
+    func fraction(_ length: CGFloat) -> CGFloat {
+      if length <= 0 { return 0 }
+      if length >= whole { return 1 }
+      let i = lengths.firstIndex { $0 >= length }!
+      return (CGFloat(i - 1) + (length - lengths[i - 1]) / (lengths[i] - lengths[i - 1])) / CGFloat(lengths.count - 1)
+    }
+    let a = fraction(lo - gone), b = fraction(hi - gone)
+    var p = points
+    if b < 1 { p = split(p, b).0 }
+    if a > 0 { p = split(p, a / b).1 }
+    if at == nil || distance(at!, p[0]) > 0 { CGPathMoveToPoint(out, nil, p[0].x, p[0].y) }
+    if p.count == 2 {
+      CGPathAddLineToPoint(out, nil, p[1].x, p[1].y)
+    } else {
+      CGPathAddCurveToPoint(out, nil, p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y)
+    }
+    at = p[p.count - 1]
+  }
+  return out
 }
 
 extension Path: Shape {
@@ -543,18 +623,15 @@ extension Shape {
   public func fill(style: FillStyle = FillStyle()) -> _ShapeView<Self, ForegroundStyle> {
     return _ShapeView(shape: self, style: ForegroundStyle(), fillStyle: style)
   }
-  public func stroke<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1) -> some View {
-    return _StrokedShapeView(shape: self, style: content, strokeStyle: StrokeStyle(lineWidth: lineWidth))
+  /// The outline, its line half inside the shape and half outside.
+  @inlinable public func stroke<S: ShapeStyle>(_ content: S, lineWidth: CGFloat = 1) -> some View {
+    return stroke(content, style: StrokeStyle(lineWidth: lineWidth))
   }
-  public func stroke<S: ShapeStyle>(_ content: S, style: StrokeStyle) -> some View {
-    return _StrokedShapeView(shape: self, style: content, strokeStyle: style)
+  @inlinable public func stroke<S: ShapeStyle>(_ content: S, style: StrokeStyle) -> some View {
+    return stroke(style: style).fill(content)
   }
-  public func stroke(lineWidth: CGFloat = 1) -> some View {
-    return _StrokedShapeView(shape: self, style: ForegroundStyle(), strokeStyle: StrokeStyle(lineWidth: lineWidth))
-  }
-  public func stroke(style: StrokeStyle) -> some View {
-    return _StrokedShapeView(shape: self, style: ForegroundStyle(), strokeStyle: style)
-  }
+  @inlinable public func stroke(lineWidth: CGFloat = 1) -> some Shape { return stroke(style: StrokeStyle(lineWidth: lineWidth)) }
+  @inlinable public func stroke(style: StrokeStyle) -> some Shape { return _StrokedShape(shape: self, style: style) }
 }
 
 extension Shape where AnimatableData == EmptyAnimatableData {}
@@ -576,19 +653,6 @@ public struct _ShapeView<Content: Shape, Style: ShapeStyle>: View {
   }
 }
 
-internal struct _StrokedShapeView<Content: Shape, Style: ShapeStyle>: View {
-  var shape: Content
-  var style: Style
-  var strokeStyle: StrokeStyle
-  typealias Body = Never
-  var body: Never { fatalError("no body") }
-  static func _makeView(view: _GraphValue<_StrokedShapeView>, inputs: _ViewInputs) -> _ViewOutputs {
-    let v = view.value
-    return _ViewOutputs(_ShapeNode(shape: v.shape, paint: v.style._paint(in: inputs.environment), eoFill: false,
-                                   stroke: v.strokeStyle, environment: inputs.environment))
-  }
-}
-
 internal final class _ShapeNode<S: Shape>: _ViewNode {
   override func hitsContent(_ point: CGPoint) -> Bool { return frame._contains(point) && (paint.a > 0 || paint.gradient != nil || stroke != nil) }
   let shape: S
@@ -604,6 +668,8 @@ internal final class _ShapeNode<S: Shape>: _ViewNode {
   }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return shape.sizeThatFits(proposal) }
   override func draw(_ context: CGContext) {
+    _ContainerShape.current = environment._containerShape
+    defer { _ContainerShape.current = nil }
     if let s = stroke {
       let p = shape.path(in: frame._insetBy(s.lineWidth / 2)).cgPath
       paint.stroke(p, in: context, width: s.lineWidth, frame: frame)

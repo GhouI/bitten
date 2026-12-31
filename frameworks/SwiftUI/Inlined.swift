@@ -52,25 +52,6 @@ public struct _InsetViewModifier<Content: View>: ViewModifier {
   }
 }
 
-/// `mask(alignment:_:)`: draws the view where the mask is opaque. Here
-/// the mask's frame clips.
-/// Alignment first, then the mask: programs build it inline in that order.
-@frozen
-public struct _MaskAlignmentEffect<Mask: View>: ViewModifier {
-  public var alignment: Alignment
-  public var mask: Mask
-  @inlinable public init(mask: Mask, alignment: Alignment = .center) {
-    self.mask = mask
-    self.alignment = alignment
-  }
-  public typealias Body = Never
-  public func body(content: Content) -> Never { fatalError("no body") }
-  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
-                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-    return body(_Graph(), inputs)
-  }
-}
-
 /// `matchedGeometryEffect(id:in:properties:anchor:isSource:)`; geometry is
 /// not shared between views here.
 @frozen
@@ -84,21 +65,6 @@ public struct _MatchedGeometryEffect<ID: Hashable>: ViewModifier {
     args = (properties: properties, anchor: anchor, isSource: isSource)
   }
   public typealias Body = Never
-  public func body(content: Content) -> Never { fatalError("no body") }
-  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
-                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-    return body(_Graph(), inputs)
-  }
-}
-
-/// `transformPreference(_:_:)`.
-@frozen
-public struct _PreferenceTransformModifier<Key: PreferenceKey>: ViewModifier {
-  public var transform: (inout Key.Value) -> Void
-  public typealias Body = Never
-  @inlinable public init(key: Key.Type = Key.self, transform: @escaping (inout Key.Value) -> Void) {
-    self.transform = transform
-  }
   public func body(content: Content) -> Never { fatalError("no body") }
   public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                                body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {

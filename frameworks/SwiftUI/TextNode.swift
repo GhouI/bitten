@@ -143,6 +143,17 @@ internal final class _TextNode: _ViewNode {
     let w = ls.reduce(0) { max($0, width(of: $1)) }
     return CGSize(width: proposal.width.map { min($0, w) } ?? w, height: height(ls.count))
   }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    guard _ExplicitGuides.isBaseline(key), !string.isEmpty else { return nil }
+    let t = fitting(size.width, size.height)
+    if t !== self {
+      let h = Swift.min(size.height, t.measure(ProposedViewSize(size)).height)
+      return t.explicitGuide(key, in: CGSize(width: size.width, height: h)).map { $0 + (size.height - h) / 2 }
+    }
+    let ascent = _TextRenderer.metrics(font).ascent
+    if key == _ExplicitGuides.firstBaseline { return ascent }
+    return CGFloat(Swift.max(0, lines(in: size.width + 0.5).count - 1)) * lineAdvance + ascent
+  }
   /// `line` cut to fit `width` with an ellipsis where the truncation mode
   /// says (or at the end when more text follows it).
   func fitted(_ line: Substring, in width: CGFloat, more: Bool) -> String {

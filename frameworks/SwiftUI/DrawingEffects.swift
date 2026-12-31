@@ -154,18 +154,6 @@ public struct _BrightnessEffect: _DrawingModifier, Equatable {
   }
 }
 @frozen
-public struct _SaturationEffect: _DrawingModifier, Equatable {
-  public var amount: Double
-  @inlinable public init(amount: Double) { self.amount = amount }
-  func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool { return true }
-}
-@frozen
-public struct _GrayscaleEffect: _DrawingModifier, Equatable {
-  public var amount: Double
-  @inlinable public init(amount: Double) { self.amount = amount }
-  func apply(_ context: CGContext, _ frame: CGRect, _ environment: EnvironmentValues) -> Bool { return true }
-}
-@frozen
 public struct _BlendModeEffect: _DrawingModifier, Equatable {
   public var blendMode: BlendMode
   @inlinable public init(blendMode: BlendMode) { self.blendMode = blendMode }

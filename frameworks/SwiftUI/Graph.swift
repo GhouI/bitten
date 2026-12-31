@@ -642,6 +642,11 @@ internal class _ViewNode {
     for c in children where c.key(characters, keyCode: keyCode) { return true }
     return false
   }
+  /// Where an alignment guide lies in this view at `size` when it or a
+  /// view in it says so; nil for the guide's default.
+  func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    return children.count == 1 ? children[0].explicitGuide(key, in: size) : nil
+  }
   /// Layout priority and flexibility, for stacks.
   var layoutPriority: Double { return children.count == 1 ? children[0].layoutPriority : 0 }
   var isSpacer: Bool { return false }

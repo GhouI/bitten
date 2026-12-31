@@ -130,6 +130,17 @@ public struct _SafeAreaRegionsIgnoringLayout: _NodeModifier {
   func makeNode(content: _ViewNode, environment: EnvironmentValues) -> _ViewNode { return content }
 }
 
+/// `edgesIgnoringSafeArea(_:)`. (Content here is never kept to a safe area.)
+@frozen
+public struct _SafeAreaIgnoringLayout: _NodeModifier {
+  public var edges: Edge.Set
+  @inlinable public init(edges: Edge.Set = .all) { self.edges = edges }
+  func makeNode(content: _ViewNode, environment: EnvironmentValues) -> _ViewNode { return content }
+}
+extension View {
+  @inlinable public func edgesIgnoringSafeArea(_ edges: Edge.Set) -> some View { return modifier(_SafeAreaIgnoringLayout(edges: edges)) }
+}
+
 /// The anchors a scroll view takes from `defaultScrollAnchor`.
 internal struct _ScrollAnchors: Equatable {
   var initial: UnitPoint? = nil, sizeChanges: UnitPoint? = nil, alignment: UnitPoint? = nil

@@ -64,6 +64,36 @@ public struct ListRowInsetsTraitKey: _ViewTraitKey { public static let defaultVa
 public struct ListRowBackgroundTraitKey: _ViewTraitKey { public static let defaultValue: AnyView? = nil }
 public struct TransitionTraitKey: _ViewTraitKey { public static let defaultValue = AnyTransition.opacity }
 
+/// `tag(_:includeOptional:)`: the tag, also as the Optional it may be
+/// selected through.
+@frozen
+public struct _TagTraitWritingModifier<Tag: Hashable>: ViewModifier {
+  public var tag: Tag
+  public var includeOptional: Bool
+  @inlinable public init(tag: Tag, includeOptional: Bool) {
+    self.tag = tag
+    self.includeOptional = includeOptional
+  }
+  private var value: _TraitWritingModifier<TagValueTraitKey<Tag>> { return .init(value: .tagged(tag)) }
+  private var optional: _TraitWritingModifier<TagValueTraitKey<Tag?>> { return .init(value: includeOptional ? .tagged(tag) : .untagged) }
+  public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                               body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+    let m = modifier.value
+    return _TraitWritingModifier._makeView(modifier: _GraphValue({ m.optional }), inputs: inputs) { _, i in
+      _TraitWritingModifier._makeView(modifier: _GraphValue({ m.value }), inputs: i, body: body)
+    }
+  }
+  public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                   body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+    let m = modifier.value
+    return _TraitWritingModifier._makeViewList(modifier: _GraphValue({ m.optional }), inputs: inputs) { _, i in
+      _TraitWritingModifier._makeViewList(modifier: _GraphValue({ m.value }), inputs: i, body: body)
+    }
+  }
+  public func body(content: Content) -> Never { fatalError("no body") }
+  public typealias Body = Never
+}
+
 extension View {
   @inlinable public func _trait<K: _ViewTraitKey>(_ key: K.Type, _ value: K.Value) -> some View {
     return modifier(_TraitWritingModifier<K>(value: value))

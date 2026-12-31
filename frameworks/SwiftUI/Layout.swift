@@ -8,6 +8,15 @@ import CoreGraphics
 
 public protocol AlignmentID {
   static func defaultValue(in context: ViewDimensions) -> CGFloat
+  /// Adds the guide of one of the views laid out together to what the `n`
+  /// before it that have one came to.
+  static func _combineExplicit(childValue: CGFloat, _ n: Int, into parentValue: inout CGFloat?)
+}
+extension AlignmentID {
+  /// Their mean.
+  public static func _combineExplicit(childValue: CGFloat, _ n: Int, into parentValue: inout CGFloat?) {
+    parentValue = ((parentValue ?? 0) * CGFloat(n) + childValue) / CGFloat(n + 1)
+  }
 }
 
 @frozen
@@ -15,6 +24,7 @@ public struct AlignmentKey: Hashable, Comparable {
   private let bits: UInt
   internal init(bits: UInt) { self.bits = bits }
   internal var index: UInt { return bits >> 1 }
+  internal var isVertical: Bool { return bits & 1 == 1 }
   public static func < (a: AlignmentKey, b: AlignmentKey) -> Bool { return a.bits < b.bits }
 }
 
@@ -56,13 +66,53 @@ internal enum _TrailingID: AlignmentID { static func defaultValue(in d: ViewDime
 internal enum _TopID: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { return 0 } }
 internal enum _VCenterID: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { return d.height / 2 } }
 internal enum _BottomID: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { return d.height } }
-internal enum _FirstBaselineID: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { return d.height * 0.8 } }
-internal enum _LastBaselineID: AlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { return d.height * 0.8 } }
+/// Baselines: a view without text stands on the line.
+internal enum _FirstBaselineID: AlignmentID {
+  static func defaultValue(in d: ViewDimensions) -> CGFloat { return d.height }
+  static func _combineExplicit(childValue: CGFloat, _ n: Int, into parentValue: inout CGFloat?) {
+    parentValue = min(parentValue ?? childValue, childValue)
+  }
+}
+internal enum _LastBaselineID: AlignmentID {
+  static func defaultValue(in d: ViewDimensions) -> CGFloat { return d.height }
+  static func _combineExplicit(childValue: CGFloat, _ n: Int, into parentValue: inout CGFloat?) {
+    parentValue = max(parentValue ?? childValue, childValue)
+  }
+}
+
+/// The guides views set for themselves (`alignmentGuide`, the baselines of
+/// text). Most trees set none but baselines, and need no search for others.
+internal enum _ExplicitGuides {
+  nonisolated(unsafe) static var written: Set<AlignmentKey> = []
+  static let firstBaseline = _AlignmentRegistry.key(_FirstBaselineID.self, vertical: true)
+  static let lastBaseline = _AlignmentRegistry.key(_LastBaselineID.self, vertical: true)
+  static func isBaseline(_ key: AlignmentKey) -> Bool { return key == firstBaseline || key == lastBaseline }
+  static func mayHave(_ key: AlignmentKey) -> Bool { return isBaseline(key) || written.contains(key) }
+}
+extension _ViewNode {
+  /// Where the guide `key` lies in this view at `size`.
+  final func guide(_ key: AlignmentKey, in size: CGSize) -> CGFloat {
+    if _ExplicitGuides.mayHave(key), let g = explicitGuide(key, in: size) { return g }
+    return _AlignmentRegistry.type(key).defaultValue(in: ViewDimensions(size, of: self))
+  }
+  /// The guide of children laid out in `frames` (in this view's space).
+  final func combinedGuide(_ key: AlignmentKey, _ frames: [CGRect]) -> CGFloat? {
+    var out: CGFloat?, n = 0
+    let id = _AlignmentRegistry.type(key)
+    for (c, f) in zip(children, frames) {
+      guard let g = c.explicitGuide(key, in: f.size) else { continue }
+      id._combineExplicit(childValue: g + (key.isVertical ? f._minY : f._minX), n, into: &out)
+      n += 1
+    }
+    return out
+  }
+}
 
 @frozen
 public struct HorizontalAlignment: Equatable {
   public let key: AlignmentKey
   public init(_ id: any AlignmentID.Type) { key = _AlignmentRegistry.key(id, vertical: false) }
+  internal init(_ key: AlignmentKey) { self.key = key }
   public static var leading: HorizontalAlignment { return HorizontalAlignment(_LeadingID.self) }
   public static var center: HorizontalAlignment { return HorizontalAlignment(_HCenterID.self) }
   public static var trailing: HorizontalAlignment { return HorizontalAlignment(_TrailingID.self) }
@@ -80,6 +130,7 @@ public struct HorizontalAlignment: Equatable {
 public struct VerticalAlignment: Equatable {
   public let key: AlignmentKey
   public init(_ id: any AlignmentID.Type) { key = _AlignmentRegistry.key(id, vertical: true) }
+  internal init(_ key: AlignmentKey) { self.key = key }
   public static var top: VerticalAlignment { return VerticalAlignment(_TopID.self) }
   public static var center: VerticalAlignment { return VerticalAlignment(_VCenterID.self) }
   public static var bottom: VerticalAlignment { return VerticalAlignment(_BottomID.self) }
@@ -115,19 +166,39 @@ public struct Alignment: Equatable {
     let y = vertical.offset(in: container.size) - vertical.offset(in: child)
     return CGPoint(x: container._minX + x, y: container._minY + y)
   }
+  /// The same for a view, which may have guides of its own.
+  internal func origin(of child: _ViewNode, _ size: CGSize, in container: CGRect) -> CGPoint {
+    let x = horizontal.offset(in: container.size) - child.guide(horizontal.key, in: size)
+    let y = vertical.offset(in: container.size) - child.guide(vertical.key, in: size)
+    return CGPoint(x: container._minX + x, y: container._minY + y)
+  }
 }
 
 public struct ViewDimensions: Equatable {
   public let width: CGFloat
   public let height: CGFloat
+  private let node: _ViewNode?
   internal init(width: CGFloat, height: CGFloat) {
     self.width = width
     self.height = height
+    node = nil
   }
-  public subscript(guide: HorizontalAlignment) -> CGFloat { return guide.offset(in: CGSize(width: width, height: height)) }
-  public subscript(guide: VerticalAlignment) -> CGFloat { return guide.offset(in: CGSize(width: width, height: height)) }
-  public subscript(explicit guide: HorizontalAlignment) -> CGFloat? { return self[guide] }
-  public subscript(explicit guide: VerticalAlignment) -> CGFloat? { return self[guide] }
+  internal init(_ size: CGSize, of node: _ViewNode) {
+    width = size.width
+    height = size.height
+    self.node = node
+  }
+  private subscript(key: AlignmentKey) -> CGFloat {
+    return explicit(key) ?? _AlignmentRegistry.type(key).defaultValue(in: self)
+  }
+  private func explicit(_ key: AlignmentKey) -> CGFloat? {
+    return _ExplicitGuides.mayHave(key) ? node?.explicitGuide(key, in: CGSize(width: width, height: height)) : nil
+  }
+  public subscript(guide: HorizontalAlignment) -> CGFloat { return self[guide.key] }
+  public subscript(guide: VerticalAlignment) -> CGFloat { return self[guide.key] }
+  public subscript(explicit guide: HorizontalAlignment) -> CGFloat? { return explicit(guide.key) }
+  public subscript(explicit guide: VerticalAlignment) -> CGFloat? { return explicit(guide.key) }
+  public static func == (a: ViewDimensions, b: ViewDimensions) -> Bool { return a.width == b.width && a.height == b.height }
 }
 
 // MARK: - edges
@@ -699,29 +770,52 @@ internal final class _StackNode: _ViewNode {
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     let s = layout(proposal)
     let m = s.reduce(0) { $0 + main($1) } + spacing * CGFloat(max(0, s.count - 1))
-    let c = s.reduce(0) { max($0, cross($1)) }
-    return size(main: m, cross: c)
+    return size(main: m, cross: across(s).length)
+  }
+
+  private var crossKey: AlignmentKey { return axis == .vertical ? alignment.horizontal.key : alignment.vertical.key }
+  /// The children across the stack: each one's guide, the guide they share
+  /// and the length they take when lined up by it.
+  private func across(_ sizes: [CGSize]) -> (guides: [CGFloat], shared: CGFloat, length: CGFloat) {
+    let key = crossKey
+    var guides: [CGFloat] = [], before: CGFloat?, after: CGFloat = 0
+    for (c, s) in zip(children, sizes) {
+      let g = c.guide(key, in: s)
+      guides.append(g)
+      // A spacer has no length across.
+      if c.isSpacer { continue }
+      before = max(before ?? g, g)
+      after = max(after, cross(s) - g)
+    }
+    return (guides, before ?? 0, max(0, (before ?? 0) + after))
+  }
+  /// Where the children go in `rect`.
+  private func frames(in rect: CGRect) -> [CGRect] {
+    let s = placementSizes(rect.size), a = across(s), key = crossKey
+    let room = axis == .vertical ? rect._width : rect._height
+    // The children as a whole, in a frame longer than they are.
+    let id = _AlignmentRegistry.type(key)
+    func whole(_ length: CGFloat) -> CGFloat {
+      if _ExplicitGuides.isBaseline(key) { return length / 2 }
+      return id.defaultValue(in: axis == .vertical ? ViewDimensions(width: length, height: 0) : ViewDimensions(width: 0, height: length))
+    }
+    let start = whole(room) - whole(a.length)
+    var pos = axis == .vertical ? rect._minY : rect._minX
+    var out: [CGRect] = []
+    for (i, cs) in s.enumerated() {
+      let off = start + a.shared - a.guides[i]
+      out.append(CGRect(origin: axis == .vertical ? CGPoint(x: rect._minX + off, y: pos) : CGPoint(x: pos, y: rect._minY + off), size: cs))
+      pos += main(cs) + spacing
+    }
+    return out
+  }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    return combinedGuide(key, frames(in: CGRect(origin: CGPoint(x: 0, y: 0), size: size)))
   }
 
   override func place(in rect: CGRect) {
     frame = rect
-    let s = placementSizes(rect.size)
-    var pos = axis == .vertical ? rect._minY : rect._minX
-    for (i, child) in children.enumerated() {
-      let cs = s[i]
-      let origin: CGPoint
-      if axis == .vertical {
-        let x = rect._minX + alignment.horizontal.offset(in: CGSize(width: rect._width, height: 0)) -
-          alignment.horizontal.offset(in: CGSize(width: cs.width, height: 0))
-        origin = CGPoint(x: x, y: pos)
-      } else {
-        let y = rect._minY + alignment.vertical.offset(in: CGSize(width: 0, height: rect._height)) -
-          alignment.vertical.offset(in: CGSize(width: 0, height: cs.height))
-        origin = CGPoint(x: pos, y: y)
-      }
-      child.place(in: CGRect(origin: origin, size: cs))
-      pos += main(cs) + spacing
-    }
+    for (child, r) in zip(children, frames(in: rect)) { child.place(in: r) }
   }
 }
 
@@ -731,18 +825,36 @@ internal final class _ZStackNode: _ViewNode {
     self.alignment = alignment
     super.init(environment: environment, children: children)
   }
-  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
-    return children.reduce(CGSize._zero) { acc, c in
+  /// The children's sizes and guides, the guides they share, and the size
+  /// they take when lined up by them.
+  private func layout(_ proposal: ProposedViewSize) -> (sizes: [CGSize], guides: [CGPoint], shared: CGPoint, size: CGSize) {
+    var sizes: [CGSize] = [], guides: [CGPoint] = []
+    var before: CGPoint?, after = CGSize._zero
+    for c in children {
       let s = c.measure(proposal)
-      return CGSize(width: max(acc.width, s.width), height: max(acc.height, s.height))
+      let g = CGPoint(x: c.guide(alignment.horizontal.key, in: s), y: c.guide(alignment.vertical.key, in: s))
+      sizes.append(s)
+      guides.append(g)
+      before = CGPoint(x: max(before?.x ?? g.x, g.x), y: max(before?.y ?? g.y, g.y))
+      after = CGSize(width: max(after.width, s.width - g.x), height: max(after.height, s.height - g.y))
     }
+    let b = before ?? CGPoint(x: 0, y: 0)
+    return (sizes, guides, b, CGSize(width: max(0, b.x + after.width), height: max(0, b.y + after.height)))
+  }
+  override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return layout(proposal).size }
+  private func frames(in rect: CGRect) -> [CGRect] {
+    let l = layout(ProposedViewSize(rect.size))
+    let whole = alignment.origin(of: l.size, in: rect)
+    return zip(l.sizes, l.guides).map { s, g in
+      CGRect(origin: CGPoint(x: whole.x + l.shared.x - g.x, y: whole.y + l.shared.y - g.y), size: s)
+    }
+  }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    return combinedGuide(key, frames(in: CGRect(origin: CGPoint(x: 0, y: 0), size: size)))
   }
   override func place(in rect: CGRect) {
     frame = rect
-    for c in children {
-      let s = c.measure(ProposedViewSize(rect.size))
-      c.place(in: CGRect(origin: alignment.origin(of: s, in: rect), size: s))
-    }
+    for (c, r) in zip(children, frames(in: rect)) { c.place(in: r) }
   }
 }
 
@@ -769,6 +881,11 @@ internal final class _PaddingNode: _ViewNode {
     let inner = ProposedViewSize(width: proposal.width.map { max(0, $0 - h) }, height: proposal.height.map { max(0, $0 - v) })
     let s = children[0].measure(inner)
     return CGSize(width: s.width + h, height: s.height + v)
+  }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    let inner = CGSize(width: max(0, size.width - insets.leading - insets.trailing),
+                       height: max(0, size.height - insets.top - insets.bottom))
+    return children[0].explicitGuide(key, in: inner).map { $0 + (key.isVertical ? insets.top : insets.leading) }
   }
   override func place(in rect: CGRect) {
     frame = rect
@@ -819,10 +936,16 @@ internal final class _FrameNode: _ViewNode {
     return CGSize(width: dim(child.width, proposal.width, minW, idealW, maxW),
                   height: dim(child.height, proposal.height, minH, idealH, maxH))
   }
-  override func place(in rect: CGRect) {
-    frame = rect
+  private func childFrame(in rect: CGRect) -> CGRect {
     let s = children[0].measure(ProposedViewSize(rect.size))
     let cs = CGSize(width: min(s.width, rect._width), height: min(s.height, rect._height))
-    children[0].place(in: CGRect(origin: alignment.origin(of: cs, in: rect), size: cs))
+    return CGRect(origin: alignment.origin(of: children[0], cs, in: rect), size: cs)
+  }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    return combinedGuide(key, [childFrame(in: CGRect(origin: CGPoint(x: 0, y: 0), size: size))])
+  }
+  override func place(in rect: CGRect) {
+    frame = rect
+    children[0].place(in: childFrame(in: rect))
   }
 }

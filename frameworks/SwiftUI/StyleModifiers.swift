@@ -170,6 +170,22 @@ public struct _BackgroundStyleModifier<Style: ShapeStyle>: _NodeModifier {
   }
 }
 
+/// `overlay(_:ignoresSafeAreaEdges:)`.
+@frozen
+public struct _OverlayStyleModifier<Style: ShapeStyle>: _NodeModifier {
+  public var style: Style
+  public var ignoresSafeAreaEdges: Edge.Set
+  @inlinable public init(style: Style, ignoresSafeAreaEdges: Edge.Set) {
+    self.style = style
+    self.ignoresSafeAreaEdges = ignoresSafeAreaEdges
+  }
+  func makeNode(content: _ViewNode, environment: EnvironmentValues) -> _ViewNode {
+    let fill = _ShapeNode(shape: Rectangle(), paint: style._paint(in: environment), eoFill: false, stroke: nil,
+                          environment: environment)
+    return _LayeredNode(primary: content, layer: fill, alignment: .center, behind: false, environment: environment)
+  }
+}
+
 @frozen
 public struct _EnvironmentBackgroundStyleModifier<Style: ShapeStyle>: _EnvironmentModifier {
   public var style: Style
@@ -240,8 +256,13 @@ internal final class _LayeredNode: _ViewNode {
     frame = rect
     children[0].place(in: rect)
     let s = children[1].measure(ProposedViewSize(rect.size))
-    children[1].place(in: CGRect(origin: alignment.origin(of: s, in: rect), size: s))
+    let at = alignment.origin(of: children[1], s, in: rect)
+    // The layer lines up with the content's own guides.
+    let dx = children[0].guide(alignment.horizontal.key, in: rect.size) - alignment.horizontal.offset(in: rect.size)
+    let dy = children[0].guide(alignment.vertical.key, in: rect.size) - alignment.vertical.offset(in: rect.size)
+    children[1].place(in: CGRect(origin: CGPoint(x: at.x + dx, y: at.y + dy), size: s))
   }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? { return children[0].explicitGuide(key, in: size) }
   override func draw(_ context: CGContext) {
     if behind {
       children[1].draw(context)
@@ -348,7 +369,7 @@ extension View {
     return modifier(_OverlayModifier(overlay: content(), alignment: alignment))
   }
   public func overlay<S: ShapeStyle>(_ style: S, ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
-    return modifier(_OverlayModifier(overlay: Rectangle().fill(style), alignment: .center))
+    return modifier(_OverlayStyleModifier(style: style, ignoresSafeAreaEdges: edges))
   }
   public func overlay<S: ShapeStyle, T: Shape>(_ style: S, in shape: T, fillStyle: FillStyle = FillStyle()) -> some View {
     return modifier(_OverlayModifier(overlay: shape.fill(style, style: fillStyle), alignment: .center))

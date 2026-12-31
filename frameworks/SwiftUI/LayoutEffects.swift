@@ -28,8 +28,14 @@ internal final class _ProposalNode: _ViewNode {
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return children[0].measure(change(proposal)) }
   override func place(in rect: CGRect) {
     frame = rect
+    children[0].place(in: childFrame(in: rect))
+  }
+  private func childFrame(in rect: CGRect) -> CGRect {
     let s = children[0].measure(change(ProposedViewSize(rect.size)))
-    children[0].place(in: CGRect(origin: Alignment.center.origin(of: s, in: rect), size: s))
+    return CGRect(origin: Alignment.center.origin(of: s, in: rect), size: s)
+  }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    return combinedGuide(key, [childFrame(in: CGRect(origin: CGPoint(x: 0, y: 0), size: size))])
   }
 }
 
@@ -98,6 +104,7 @@ internal final class _PositionNode: _ViewNode {
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     return proposal.replacingUnspecifiedDimensions()
   }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? { return nil }
   override func place(in rect: CGRect) {
     frame = rect
     let s = children[0].measure(.unspecified)
@@ -114,7 +121,23 @@ public struct _AlignmentWritingModifier: _NodeModifier {
     self.key = key
     self.computeValue = computeValue
   }
-  func makeNode(content: _ViewNode, environment: EnvironmentValues) -> _ViewNode { return content }
+  func makeNode(content: _ViewNode, environment: EnvironmentValues) -> _ViewNode {
+    return _GuideNode(key: key, compute: computeValue, content: content, environment: environment)
+  }
+}
+/// A view whose guide `key` lies where the program says.
+internal final class _GuideNode: _ViewNode {
+  let key: AlignmentKey
+  let compute: (ViewDimensions) -> CGFloat
+  init(key: AlignmentKey, compute: @escaping (ViewDimensions) -> CGFloat, content: _ViewNode, environment: EnvironmentValues) {
+    self.key = key
+    self.compute = compute
+    _ExplicitGuides.written.insert(key)
+    super.init(environment: environment, children: [content])
+  }
+  override func explicitGuide(_ k: AlignmentKey, in size: CGSize) -> CGFloat? {
+    return k == key ? compute(ViewDimensions(size, of: children[0])) : children[0].explicitGuide(k, in: size)
+  }
 }
 
 extension View {

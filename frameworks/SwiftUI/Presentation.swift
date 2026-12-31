@@ -230,21 +230,6 @@ public enum PopoverAttachmentAnchor: Sendable {
   case rect(Anchor<CGRect>.Source)
   case point(UnitPoint)
 }
-public struct Anchor<Value> {
-  /// Frozen in Apple's SDK (one word): the app reads `bounds` from rax.
-  @frozen
-  public struct Source: Sendable {
-    @usableFromInline let id: Int
-  }
-}
-extension Anchor.Source where Value == CGRect {
-  public static var bounds: Anchor<CGRect>.Source { return Anchor<CGRect>.Source(id: 0) }
-  public static func rect(_ r: CGRect) -> Anchor<CGRect>.Source { return Anchor<CGRect>.Source(id: 1) }
-}
-extension Anchor.Source where Value == CGPoint {
-  public static var center: Anchor<CGPoint>.Source { return Anchor<CGPoint>.Source(id: 2) }
-  public static func point(_ p: CGPoint) -> Anchor<CGPoint>.Source { return Anchor<CGPoint>.Source(id: 3) }
-}
 public protocol PresentationSizing {}
 public struct FittedPresentationSizing: PresentationSizing { public init() {} }
 public struct AutomaticPresentationSizing: PresentationSizing { public init() {} }

@@ -26,8 +26,7 @@ public struct LayoutSubview: Equatable {
   internal init(node: _ViewNode) { self.node = node }
   public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { return node.measure(proposal) }
   public func dimensions(in proposal: ProposedViewSize) -> ViewDimensions {
-    let s = node.measure(proposal)
-    return ViewDimensions(width: s.width, height: s.height)
+    return ViewDimensions(node.measure(proposal), of: node)
   }
   public func place(at position: CGPoint, anchor: UnitPoint = .topLeading, proposal: ProposedViewSize) {
     let s = node.measure(proposal)
@@ -37,7 +36,7 @@ public struct LayoutSubview: Equatable {
   public var priority: Double { return node.layoutPriority }
   public var spacing: ViewSpacing { return ViewSpacing() }
   public subscript<K: LayoutValueKey>(key: K.Type) -> K.Value {
-    return (node.layoutValues[ObjectIdentifier(key)] as? K.Value) ?? K.defaultValue
+    return (node.layoutValues[ObjectIdentifier(_LayoutTrait<K>.self)] as? K.Value) ?? K.defaultValue
   }
   public static func == (a: LayoutSubview, b: LayoutSubview) -> Bool { return a.node === b.node }
 }
@@ -45,6 +44,16 @@ public struct LayoutSubview: Equatable {
 public protocol LayoutValueKey {
   associatedtype Value
   static var defaultValue: Value { get }
+}
+
+/// A layout value as a trait of the view that has it.
+public struct _LayoutTrait<K: LayoutValueKey>: _ViewTraitKey {
+  public static var defaultValue: K.Value { return K.defaultValue }
+}
+extension View {
+  @inlinable public func layoutValue<K: LayoutValueKey>(key: K.Type, value: K.Value) -> some View {
+    return _trait(_LayoutTrait<K>.self, value)
+  }
 }
 
 public struct LayoutSubviews: Equatable, RandomAccessCollection {
@@ -126,6 +135,13 @@ internal final class _CustomLayoutNode<L: Layout>: _ViewNode {
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     let s = subviews
     return withCache { layout.sizeThatFits(proposal: proposal, subviews: s, cache: &$0) }
+  }
+  override func explicitGuide(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+    let s = subviews, r = CGRect(origin: CGPoint(x: 0, y: 0), size: size), p = ProposedViewSize(size)
+    return withCache {
+      key.isVertical ? layout.explicitAlignment(of: VerticalAlignment(key), in: r, proposal: p, subviews: s, cache: &$0)
+                     : layout.explicitAlignment(of: HorizontalAlignment(key), in: r, proposal: p, subviews: s, cache: &$0)
+    }
   }
   override func place(in rect: CGRect) {
     frame = rect

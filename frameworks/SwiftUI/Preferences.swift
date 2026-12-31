@@ -10,17 +10,23 @@ public protocol PreferenceKey {
   static func reduce(value: inout Value, nextValue: () -> Value)
   static var _includesRemovedValues: Bool { get }
   static var _isReadableByHost: Bool { get }
+  static func _preferenceValuesEqual(_ a: Value, _ b: Value) -> Bool
 }
 extension PreferenceKey {
+  public static func _preferenceValuesEqual(_ a: Value, _ b: Value) -> Bool { return false }
   public static var _includesRemovedValues: Bool { return false }
   public static var _isReadableByHost: Bool { return false }
+}
+extension PreferenceKey where Value: Equatable {
+  public static func _preferenceValuesEqual(_ a: Value, _ b: Value) -> Bool { return a == b }
 }
 extension PreferenceKey where Value: ExpressibleByNilLiteral {
   public static var defaultValue: Value { return nil }
 }
 
 /// Preference values written by views, read by `onPreferenceChange`. Values
-/// flow up through the node tree: each node merges its children's.
+/// flow up through the node tree: each node merges its children's, and one
+/// that writes a value takes the place of those written inside it.
 internal final class _PreferenceNode<K: PreferenceKey>: _ViewNode {
   let value: K.Value
   init(value: K.Value, content: _ViewNode, environment: EnvironmentValues) {
@@ -28,8 +34,7 @@ internal final class _PreferenceNode<K: PreferenceKey>: _ViewNode {
     super.init(environment: environment, children: [content])
   }
   override func preference(_ key: ObjectIdentifier, into values: inout [Any]) {
-    if key == ObjectIdentifier(K.self) { values.append(value) }
-    super.preference(key, into: &values)
+    if key == ObjectIdentifier(K.self) { values.append(value) } else { super.preference(key, into: &values) }
   }
 }
 
@@ -57,10 +62,7 @@ public struct _PreferenceActionModifier<Key: PreferenceKey>: ViewModifier where 
     let last = inputs.base.context.store(inputs.base.path + "#pref") { _Box<Key.Value?>(nil) }
     let node = _CallbackNode(content: content, environment: inputs.environment)
     node.afterLayout = { n in
-      var values: [Any] = []
-      n.preference(ObjectIdentifier(Key.self), into: &values)
-      var v = Key.defaultValue
-      for case let x as Key.Value in values { Key.reduce(value: &v) { x } }
+      let v = n.preferenceValue(Key.self)
       if last.value != v {
         last.value = v
         _GraphHost.afterPlacement { action(v) }
