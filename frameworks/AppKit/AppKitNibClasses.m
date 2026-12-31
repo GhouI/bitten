@@ -445,17 +445,6 @@ static const char kSegmentItems;
 }
 @end
 
-@implementation NSSplitView (BittenNibCoding)
-- (instancetype)initWithCoder:(NSCoder *)c {
-    if (!(self = [super initWithCoder:c])) return nil;
-    self.vertical = [c decodeBoolForKey:@"NSIsVertical"];
-    if (has(c, @"NSDividerStyle")) self.dividerStyle = [c decodeIntegerForKey:@"NSDividerStyle"];
-    NSString *name = decode(c, @"NSAutosaveName", [NSString class]);
-    if (name.length) self.autosaveName = name;
-    return self;
-}
-@end
-
 @implementation NSVisualEffectView (BittenNibCoding)
 - (instancetype)initWithCoder:(NSCoder *)c {
     if (!(self = [super initWithCoder:c])) return nil;
