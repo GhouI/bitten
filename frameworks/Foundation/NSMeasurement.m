@@ -41,6 +41,8 @@ static NSUnit *base_unit(NSUnit *unit) {
     if (![self canBeConvertedToUnit:unit])
         [NSException raise:NSInvalidArgumentException format:@"Cannot convert measurement of unit %@ to unit %@", _unit, unit];
     double base = [[(NSDimension *)_unit converter] baseUnitValueFromValue:_doubleValue];
+    /* (the base unit's own converter is not asked: that of L/100km would invert) */
+    if ([unit isEqual:base_unit(unit)]) return [[NSMeasurement alloc] initWithDoubleValue:base unit:unit];
     return [[NSMeasurement alloc] initWithDoubleValue:[[(NSDimension *)unit converter] valueFromBaseUnitValue:base] unit:unit];
 }
 - (NSMeasurement *)measurementByAddingMeasurement:(NSMeasurement *)other {

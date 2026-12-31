@@ -153,6 +153,9 @@ private final class _PlistBox {
   }
 }
 
+/// How swift-foundation, and so macOS, writes nil: property lists have none.
+private let _plistNull = "$null"
+
 private final class _PlistEncoder: Encoder {
   var codingPath: [CodingKey]
   let userInfo: [CodingUserInfoKey: Any]
@@ -216,7 +219,7 @@ private struct _PlistKeyedEncoder<Key: CodingKey>: KeyedEncodingContainerProtoco
   let dict: NSMutableDictionary
   let path: [CodingKey]
   var codingPath: [CodingKey] { return path }
-  mutating func encodeNil(forKey key: Key) throws {}
+  mutating func encodeNil(forKey key: Key) throws { dict.setObject(_plistNull as NSString, forKey: key.stringValue as NSString) }
   mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
     if let v = try encoder.box(value, path: path + [key]) { dict.setObject(v, forKey: key.stringValue as NSString) }
   }
@@ -262,7 +265,7 @@ private struct _PlistUnkeyedEncoder: UnkeyedEncodingContainer {
   let path: [CodingKey]
   var codingPath: [CodingKey] { return path }
   var count: Int { return array.count }
-  mutating func encodeNil() throws {}
+  mutating func encodeNil() throws { array.add(_plistNull as NSString) }
   mutating func encode<T: Encodable>(_ value: T) throws {
     if let v = try encoder.box(value, path: path + [_PlistIndexKey(count)]) { array.add(v) }
   }
@@ -292,7 +295,7 @@ private struct _PlistUnkeyedEncoder: UnkeyedEncodingContainer {
 private struct _PlistSingleEncoder: SingleValueEncodingContainer {
   let encoder: _PlistEncoder
   var codingPath: [CodingKey] { return encoder.codingPath }
-  mutating func encodeNil() throws {}
+  mutating func encodeNil() throws { encoder.box.kind = .value(_plistNull as NSString) }
   mutating func encode<T: Encodable>(_ value: T) throws {
     if let v = try encoder.box(value, path: codingPath) { encoder.box.kind = .value(v) }
   }
@@ -340,7 +343,9 @@ private final class _PlistDecoder: Decoder {
     d.fromXML = fromXML
     return d
   }
+  var isNull: Bool { return value as? String == _plistNull }
   func mismatch<T>(_ t: T.Type) -> DecodingError {
+    if isNull { return isNull(t, "Cannot get value of \(t)") }
     let found: String
     switch _plistKind(value) {
     case .string: found = "a string"
@@ -354,6 +359,9 @@ private final class _PlistDecoder: Decoder {
     case .other: found = "\(type(of: value))"
     }
     return .typeMismatch(t, .init(codingPath: codingPath, debugDescription: "Expected to decode \(t) but found \(found) instead."))
+  }
+  func isNull<T>(_ t: T.Type, _ what: String) -> DecodingError {
+    return .valueNotFound(t, .init(codingPath: codingPath, debugDescription: "\(what) -- found null value instead"))
   }
   /// A number that does not fit the type asked for.
   func doesNotFit<T>(_ n: NSNumber, _ t: T.Type) -> DecodingError {
@@ -385,7 +393,7 @@ private final class _PlistDecoder: Decoder {
     }
     switch type {
     case is String.Type:
-      guard let s = value as? String else { throw mismatch(type) }
+      guard let s = value as? String, !isNull else { throw mismatch(type) }
       return s as! T
     case is Bool.Type:
       guard let n = value as? NSNumber, _plistKind(n) == .boolean else { throw mismatch(type) }
@@ -415,7 +423,7 @@ private final class _PlistDecoder: Decoder {
       return d as! T
     case is URL.Type:
       /* a string is how bitten itself used to write one */
-      if let s = value as? String {
+      if let s = value as? String, !isNull {
         guard let u = URL(string: s) else { throw mismatch(type) }
         return u as! T
       }
@@ -426,10 +434,12 @@ private final class _PlistDecoder: Decoder {
     }
   }
   func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
+    if isNull { throw isNull([String: Any].self, "Cannot get keyed decoding container") }
     guard let d = value as? [String: Any] else { throw mismatch([String: Any].self) }
     return KeyedDecodingContainer(_PlistKeyedDecoder<Key>(decoder: self, dict: d))
   }
   func unkeyedContainer() throws -> UnkeyedDecodingContainer {
+    if isNull { throw isNull([Any].self, "Cannot get unkeyed decoding container") }
     guard let a = value as? [Any] else { throw mismatch([Any].self) }
     return _PlistUnkeyedDecoder(decoder: self, array: a)
   }
@@ -449,7 +459,7 @@ private struct _PlistKeyedDecoder<Key: CodingKey>: KeyedDecodingContainerProtoco
     }
     return decoder.child(v, codingPath + [key])
   }
-  func decodeNil(forKey key: Key) throws -> Bool { return dict[key.stringValue] == nil }
+  func decodeNil(forKey key: Key) throws -> Bool { return try child(key).isNull }
   func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T { return try child(key).unbox(type) }
   func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws
     -> KeyedDecodingContainer<NestedKey> {
@@ -472,27 +482,32 @@ private struct _PlistUnkeyedDecoder: UnkeyedDecodingContainer {
   var count: Int? { return array.count }
   var isAtEnd: Bool { return currentIndex >= array.count }
   /// Reads the next item, which stays the next one when that fails.
-  mutating func next<R>(_ read: (_PlistDecoder) throws -> R) throws -> R {
+  mutating func next<T, R>(_ type: T.Type, _ read: (_PlistDecoder) throws -> R) throws -> R {
     guard !isAtEnd else {
-      throw DecodingError.valueNotFound(Any.self, .init(codingPath: codingPath, debugDescription: "Unkeyed container is at end."))
+      throw DecodingError.valueNotFound(type, .init(codingPath: codingPath + [_PlistIndexKey(currentIndex)],
+                                                    debugDescription: "Unkeyed container is at end."))
     }
     let value = try read(decoder.child(array[currentIndex], codingPath + [_PlistIndexKey(currentIndex)]))
     currentIndex += 1
     return value
   }
-  mutating func decodeNil() throws -> Bool { return false }
-  mutating func decode<T: Decodable>(_ type: T.Type) throws -> T { return try next { try $0.unbox(type) } }
-  mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) throws -> KeyedDecodingContainer<NestedKey> {
-    return try next { try $0.container(keyedBy: type) }
+  mutating func decodeNil() throws -> Bool {
+    let isNull = try next(Never.self) { $0.isNull }
+    if !isNull { currentIndex -= 1 }
+    return isNull
   }
-  mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer { return try next { try $0.unkeyedContainer() } }
-  mutating func superDecoder() throws -> Decoder { return try next { $0 } }
+  mutating func decode<T: Decodable>(_ type: T.Type) throws -> T { return try next(type) { try $0.unbox(type) } }
+  mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) throws -> KeyedDecodingContainer<NestedKey> {
+    return try next(KeyedDecodingContainer<NestedKey>.self) { try $0.container(keyedBy: type) }
+  }
+  mutating func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer { return try next(UnkeyedDecodingContainer.self) { try $0.unkeyedContainer() } }
+  mutating func superDecoder() throws -> Decoder { return try next(Decoder.self) { $0 } }
 }
 
 private struct _PlistSingleDecoder: SingleValueDecodingContainer {
   let decoder: _PlistDecoder
   var codingPath: [CodingKey] { return decoder.codingPath }
-  func decodeNil() -> Bool { return false }
+  func decodeNil() -> Bool { return decoder.isNull }
   func decode<T: Decodable>(_ type: T.Type) throws -> T { return try decoder.unbox(type) }
 }
 

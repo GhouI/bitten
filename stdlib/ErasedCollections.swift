@@ -121,10 +121,6 @@ internal class _AnySequenceBox<Element> {
 internal class _AnyCollectionBox<Element>: _AnySequenceBox<Element> {
   @usableFromInline internal let _startIndex: _AnyIndexBox
   @usableFromInline internal let _endIndex: _AnyIndexBox
-  @inlinable internal init(_startIndex: _AnyIndexBox, endIndex: _AnyIndexBox) {
-    self._startIndex = _startIndex
-    self._endIndex = endIndex
-  }
   @inlinable deinit {}
   @inlinable internal override func _drop(while predicate: (Element) throws -> Bool) rethrows -> _AnyCollectionBox<Element> {
     _abstract()
@@ -134,7 +130,6 @@ internal class _AnyCollectionBox<Element>: _AnySequenceBox<Element> {
   @inlinable internal override func _prefix(_ maxLength: Int) -> _AnyCollectionBox<Element> { _abstract() }
   @inlinable internal func _prefix(while predicate: (Element) throws -> Bool) rethrows -> _AnyCollectionBox<Element> { _abstract() }
   @inlinable internal func _suffix(_ maxLength: Int) -> _AnyCollectionBox<Element> { _abstract() }
-  @inlinable internal subscript(start start: _AnyIndexBox, end end: _AnyIndexBox) -> _AnyCollectionBox<Element> { _abstract() }
   @inlinable internal subscript(i: _AnyIndexBox) -> Element { _abstract() }
   @inlinable internal func _index(after i: _AnyIndexBox) -> _AnyIndexBox { _abstract() }
   @inlinable internal func _formIndex(after i: _AnyIndexBox) { _abstract() }
@@ -144,6 +139,11 @@ internal class _AnyCollectionBox<Element>: _AnySequenceBox<Element> {
   @inlinable internal func _formIndex(_ i: inout _AnyIndexBox, offsetBy n: Int, limitedBy limit: _AnyIndexBox) -> Bool { _abstract() }
   @inlinable internal func _distance(from start: _AnyIndexBox, to end: _AnyIndexBox) -> Int { _abstract() }
   @inlinable internal var _count: Int { _abstract() }
+  @inlinable internal init(_startIndex: _AnyIndexBox, endIndex: _AnyIndexBox) {
+    self._startIndex = _startIndex
+    self._endIndex = endIndex
+  }
+  @inlinable internal subscript(start start: _AnyIndexBox, end end: _AnyIndexBox) -> _AnyCollectionBox<Element> { _abstract() }
 }
 
 @_fixed_layout
