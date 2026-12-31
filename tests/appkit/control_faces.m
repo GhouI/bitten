@@ -91,6 +91,46 @@ static void push_sizes(void) {
     CHECK(NSContainsRect([mini focusRingMaskBoundsForFrame:b.bounds inView:b], [mini titleRectForBounds:b.bounds]));
 }
 
+static void tall_buttons(void) {
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(32, 32)];
+    [image lockFocus];
+    [NSColor.blueColor setFill];
+    NSRectFill(NSMakeRect(0, 0, 32, 32));
+    [image unlockFocus];
+    NSBezelStyle styles[] = {NSBezelStylePush, NSBezelStyleTexturedRounded, NSBezelStyleRoundRect};
+    for (int s = 0; s < 3; s++) {
+        for (int kind = 0; kind < 3; kind++) {
+            NSButton *b = [NSButton buttonWithTitle:kind == 0 ? @"Ägj" : kind == 1 ? @"First\nSecond" : @""
+                                             target:nil action:NULL];
+            if (kind == 0) b.font = [NSFont systemFontOfSize:26];
+            if (kind == 2) {
+                b.image = image;
+                b.imagePosition = NSImageOnly;
+            }
+            b.bezelStyle = styles[s];
+            b.frame = NSMakeRect(0, 0, W, H);
+            NSButtonCell *cell = b.cell;
+            NSRect face = [cell focusRingMaskBoundsForFrame:b.bounds inView:b];
+            CHECK(face.size.height == b.intrinsicContentSize.height && face.size.height >= 32);
+            CHECK([cell drawingRectForBounds:b.bounds].size.height >= (kind == 2 ? 32 : 28));
+            int mid = NSMidY(face);
+            for (int viaCell = 0; viaCell < 2; viaCell++) {
+                if (viaCell) drawn_in(b, ^{ [cell drawWithFrame:b.bounds inView:b]; });
+                else draw_view(b);
+                CHECK(px[(int)NSMinY(face)][W / 2][0] < 250 && px[(int)NSMaxY(face) - 1][W / 2][0] < 250);
+                if (kind == 2) CHECK(blue(W / 2, mid - 15) && blue(W / 2, mid + 14));
+                else CHECK(dark(0, 0, W, mid - 10) > 0 && dark(0, mid + 10, W, H) > 0);
+            }
+        }
+    }
+    NSButton *stack = [NSButton buttonWithTitle:@"Below" image:image target:nil action:NULL];
+    stack.imagePosition = NSImageAbove;
+    stack.bezelStyle = NSBezelStyleTexturedRounded;
+    stack.frame = NSMakeRect(0, 0, W, 58);
+    CHECK(stack.intrinsicContentSize.height > 48);
+    CHECK([stack.cell focusRingMaskBoundsForFrame:stack.bounds inView:stack].size.height == stack.intrinsicContentSize.height);
+}
+
 @interface Counter : NSObject
 @property int count;
 @end
@@ -137,6 +177,7 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         push_sizes();
+        tall_buttons();
         NSRect whole = NSMakeRect(0, 0, W, H);
 
         NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:whole pullsDown:NO];

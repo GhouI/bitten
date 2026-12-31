@@ -595,9 +595,15 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
     BNThemedCell what = self._bn_themed;
     return what == BNThemedCheckBox || what == BNThemedRadio;
 }
+- (NSRect)_bn_faceForBounds:(NSRect)bounds inView:(NSView *)view {
+    NSImage *image = self._bn_imageShown;
+    NSSize title = self._bn_showsTitle ? self._bn_titleShown.size : NSZeroSize;
+    CGFloat height = bn_button_content(image ? image.size : NSZeroSize, title, self.imagePosition).height;
+    return bn_button_face(bounds, self.bezelStyle, self.controlSize, height, view.isFlipped);
+}
 - (NSRect)drawingRectForBounds:(NSRect)rect {
     if (self.isBordered && !self._bn_isCheck && ![self isKindOfClass:[NSPopUpButtonCell class]])
-        rect = bn_button_face(rect, self.bezelStyle, self.controlSize, self.controlView.isFlipped);
+        rect = [self _bn_faceForBounds:rect inView:self.controlView];
     return [super drawingRectForBounds:rect];
 }
 - (NSRect)titleRectForBounds:(NSRect)rect {
@@ -637,7 +643,7 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
     if (self.isTransparent || self._bn_isCheck) return;
     if (self._bn_themed == BNThemedDisclosure && [self _bn_drawThemed:BNThemedDisclosure inFrame:frame]) return;
     if (!self.isBordered) return;
-    frame = bn_button_face(frame, self.bezelStyle, self.controlSize, controlView.isFlipped);
+    frame = [self _bn_faceForBounds:frame inView:controlView];
     NSColor *face = _backgroundColor ?: self._bn_isAccented ? NSColor.controlAccentColor : NSColor.controlColor;
     if (self.isHighlighted) face = [face blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
     [face setFill];
@@ -651,7 +657,7 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
 - (NSRect)focusRingMaskBoundsForFrame:(NSRect)frame inView:(NSView *)view {
     if (self.isTransparent) return NSZeroRect;
     if (self._bn_isCheck) return NSMakeRect(frame.origin.x + 2, NSMidY(frame) - 7, 14, 14);
-    if (self.isBordered) return bn_button_face(frame, self.bezelStyle, self.controlSize, view.isFlipped);
+    if (self.isBordered) return [self _bn_faceForBounds:frame inView:view];
     return frame;
 }
 - (void)drawFocusRingMaskWithFrame:(NSRect)frame inView:(NSView *)view {

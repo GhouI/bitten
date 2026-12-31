@@ -12,9 +12,11 @@
 CGFloat bn_push_height(NSControlSize size) {
     return size == NSControlSizeSmall ? 17 : size == NSControlSizeMini ? 14 : size == NSControlSizeLarge ? 28 : 20;
 }
-CGFloat bn_push_height_for(CGFloat content, NSControlSize size) {
-    CGFloat usual = bn_push_height(size);
+static CGFloat height_for_content(CGFloat usual, CGFloat content) {
     return content > usual - 2 ? content + 4 : usual;
+}
+CGFloat bn_push_height_for(CGFloat content, NSControlSize size) {
+    return height_for_content(bn_push_height(size), content);
 }
 /* As Interface Builder writes them: a regular button's frame is 32 high, a
  * small one's 28, a mini one's 16; pop-up buttons have 26, 22 and 16. */
@@ -49,24 +51,28 @@ static NSEdgeInsets button_insets(NSBezelStyle style, NSControlSize size) {
     }
 }
 
-/* Fixed-height bezels have a size independent of their title. Flexible and
- * square buttons take their height from the contents or the supplied frame. */
-static CGFloat button_height(NSBezelStyle style, NSControlSize size) {
+/* Keep the standard bezel while the contents fit. Flexible and square
+ * buttons take their height from the contents or the supplied frame. */
+static CGFloat button_height(NSBezelStyle style, NSControlSize size, CGFloat content) {
+    CGFloat usual;
     switch (style) {
     case NSBezelStyleAutomatic:
     case NSBezelStylePush:
-    case NSBezelStylePushDisclosure: return bn_push_height(size);
+    case NSBezelStylePushDisclosure: return bn_push_height_for(content, size);
     case NSBezelStyleToolbar:
-        return size == NSControlSizeMini ? 15 : size == NSControlSizeSmall ? 18 : size == NSControlSizeLarge ? 28 : 22;
+        usual = size == NSControlSizeMini ? 15 : size == NSControlSizeSmall ? 18 : size == NSControlSizeLarge ? 28 : 22;
+        break;
     case NSBezelStyleAccessoryBar:
     case NSBezelStyleAccessoryBarAction:
-        return size == NSControlSizeMini || size == NSControlSizeSmall ? 17 : size == NSControlSizeLarge ? 25 : 19;
-    case NSBezelStyleBadge: return size == NSControlSizeLarge ? 21 : 17;
+        usual = size == NSControlSizeMini || size == NSControlSizeSmall ? 17 : size == NSControlSizeLarge ? 25 : 19;
+        break;
+    case NSBezelStyleBadge: usual = size == NSControlSizeLarge ? 21 : 17; break;
     default: return 0;
     }
+    return height_for_content(usual, content);
 }
-NSRect bn_button_face(NSRect bounds, NSBezelStyle style, NSControlSize size, BOOL flipped) {
-    CGFloat height = button_height(style, size);
+NSRect bn_button_face(NSRect bounds, NSBezelStyle style, NSControlSize size, CGFloat content, BOOL flipped) {
+    CGFloat height = button_height(style, size, content);
     if (!height) return bounds;
     NSEdgeInsets in = button_insets(style, size);
     if (in.left || in.right) return bn_bezel_rect(bounds, in, height, flipped);
@@ -97,7 +103,7 @@ static BOOL is_dark(NSColor *color) {
 static NSRect inset(NSRect r, CGFloat d) { return NSInsetRect(r, d, d); }
 static BOOL is_stacked(NSCellImagePosition p) { return p == NSImageAbove || p == NSImageBelow; }
 /* The image and the title together. */
-static NSSize both(NSSize image, NSSize title, NSCellImagePosition p) {
+NSSize bn_button_content(NSSize image, NSSize title, NSCellImagePosition p) {
     CGFloat gap = image.width && title.width ? 4 : 0, w = MAX(image.width, title.width), h = MAX(image.height, title.height);
     if (p == NSImageOverlaps) return NSMakeSize(w, h);
     if (is_stacked(p)) return NSMakeSize(w, image.height + title.height + gap / 2);
@@ -105,7 +111,7 @@ static NSSize both(NSSize image, NSSize title, NSCellImagePosition p) {
 }
 void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePosition position, BOOL leading, BOOL flipped,
                       NSRect *imageRect, NSRect *titleRect) {
-    NSSize all = both(image, title, position);
+    NSSize all = bn_button_content(image, title, position);
     CGFloat x = leading ? NSMinX(content) : MAX(NSMinX(content), NSMidX(content) - all.width / 2), y = NSMidY(content) - all.height / 2;
     NSRect i = NSMakeRect(x, NSMidY(content) - image.height / 2, image.width, image.height);
     NSRect t = NSMakeRect(x, NSMidY(content) - title.height / 2, title.width, title.height);
@@ -318,12 +324,12 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     NSSize t = _imagePosition == NSImageOnly || !self.title.length ? NSZeroSize
                                                                    : [self _bn_text:self.title color:NSColor.controlTextColor].size;
     NSSize i = _image && _imagePosition != NSNoImage ? _image.size : NSZeroSize;
-    NSSize all = both(i, t, _imagePosition);
+    NSSize all = bn_button_content(i, t, _imagePosition);
     CGFloat w = all.width, h = all.height;
     NSEdgeInsets in = self.alignmentRectInsets;
     if (self._bn_isCheck) return NSMakeSize(w + 20 - in.left, MAX(h, self.controlSize == NSControlSizeRegular ? 16 : 14));
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
-    CGFloat height = button_height(_bezelStyle, self.controlSize);
+    CGFloat height = button_height(_bezelStyle, self.controlSize, h);
     CGFloat pad = self.controlSize == NSControlSizeMini ? 6 : self.controlSize == NSControlSizeSmall ? 8
                   : self.controlSize == NSControlSizeLarge ? 16 : 12;
     if (_bezelStyle == NSBezelStyleToolbar || _bezelStyle == NSBezelStyleAccessoryBarAction ||
@@ -357,6 +363,15 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     }
     BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
     NSColor *fg = self.isEnabled ? (_tint ?: NSColor.controlTextColor) : NSColor.disabledControlTextColor;
+    BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
+                    (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);
+    if (_bordered && !self._bn_isCheck && !_tint && self.isEnabled && (_bezelColor ? is_dark(_bezelColor) : accented))
+        fg = NSColor.whiteColor;
+    NSImage *img = on && _alternateImage ? _alternateImage : _image;
+    NSSize is = img && _imagePosition != NSNoImage ? img.size : NSZeroSize;
+    NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
+    NSAttributedString *text = [self _bn_text:title color:fg];
+    NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
     NSRect content = b;
     if (self._bn_isCheck) {
         BOOL mixed = _state == NSControlStateValueMixed;
@@ -398,14 +413,11 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
         bn_draw_themed_cell(b, BNThemedDisclosure, self.controlSize, _state, self.isEnabled, pressed);
         return;
     } else if (_bordered) {
-        content = bn_button_face(b, _bezelStyle, self.controlSize, self.isFlipped);
+        CGFloat height = bn_button_content(is, ts, _imagePosition).height;
+        content = bn_button_face(b, _bezelStyle, self.controlSize, height, self.isFlipped);
         CGFloat radius = bn_button_radius(_bezelStyle, self.controlSize, content);
         NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(content, 0.5) xRadius:radius yRadius:radius];
-        /* A button that is on, and the one Return presses. */
-        BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
-                        (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);
         NSColor *fill = _bezelColor ?: accented ? NSColor.controlAccentColor : NSColor.controlColor;
-        if (!_tint && self.isEnabled && (_bezelColor ? is_dark(_bezelColor) : accented)) fg = NSColor.whiteColor;
         if (pressed) fill = [fill blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
         [fill setFill];
         [p fill];
@@ -415,8 +427,6 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
         [[NSColor.labelColor colorWithAlphaComponent:0.1] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:b xRadius:4 yRadius:4] fill];
     }
-    NSImage *img = on && _alternateImage ? _alternateImage : _image;
-    NSSize is = img && _imagePosition != NSNoImage ? img.size : NSZeroSize;
     if (is.width > 0 && is.height > 0 && content.size.width > 0 && content.size.height > 0) {
         if (_imageScaling == NSImageScaleAxesIndependently) is = content.size;
         else if (_imageScaling == NSImageScaleProportionallyUpOrDown) is = fit(is, content.size);
@@ -424,9 +434,6 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
                  (is.width > content.size.width || is.height > content.size.height))
             is = fit(is, content.size);
     }
-    NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
-    NSAttributedString *text = [self _bn_text:title color:fg];
-    NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
     NSRect ir, tr;
     bn_button_layout(content, is, ts, _imagePosition, self._bn_isCheck, YES, &ir, &tr);
     if (is.width) [img _bn_drawTemplateInRect:ir color:_tint ?: fg];

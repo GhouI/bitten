@@ -36,9 +36,17 @@ static const char kBoxKey;
 - (NSString *)title { return self._bn_bx->title; }
 - (void)setTitle:(NSString *)t { self._bn_bx->title = [t copy]; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSInteger)titlePosition { return self._bn_bx->titlePosition; }
-- (void)setTitlePosition:(NSInteger)p { self._bn_bx->titlePosition = p; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (void)setTitlePosition:(NSInteger)p {
+    if (self.titlePosition == p) return;
+    self._bn_bx->titlePosition = p;
+    [self _bn_alignmentChanged];
+}
 - (NSInteger)boxType { return self._bn_bx->boxType; }
-- (void)setBoxType:(NSInteger)t { self._bn_bx->boxType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
+- (void)setBoxType:(NSInteger)t {
+    if (self.boxType == t) return;
+    self._bn_bx->boxType = t;
+    [self _bn_alignmentChanged];
+}
 - (NSInteger)borderType { return self._bn_bx->borderType; }
 - (void)setBorderType:(NSInteger)t { self._bn_bx->borderType = t; [self _bn_placeContent]; self.needsDisplay = YES; }
 - (NSColor *)borderColor { return self._bn_bx->borderColor ?: [NSColor separatorColor]; }
@@ -55,6 +63,9 @@ static const char kBoxKey;
 - (void)setTransparent:(BOOL)t {
     if (self.isTransparent == t) return;
     self._bn_bx->transparent = t;
+    [self _bn_alignmentChanged];
+}
+- (void)_bn_alignmentChanged {
     [self _bn_placeContent];
     [self invalidateIntrinsicContentSize];
     self.needsDisplay = YES;

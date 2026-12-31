@@ -103,6 +103,7 @@ static void scrolled_content(void) {
 /* A box grows with what its content view holds. */
 @interface NSBox (Used)
 @property NSInteger titlePosition;
+@property NSInteger boxType;
 @property (getter=isTransparent) BOOL transparent;
 @property NSSize contentViewMargins;
 @property (strong) NSView *contentView;
@@ -148,6 +149,20 @@ static void transparent_group(void) {
     RECT(box.contentView, 0, 0, 160, 42);
     CHECK(button.frame.size.height == 23 && button.frame.origin.y == 9);
     CHECK(NSEqualSizes(button.frame.size, button.fittingSize));
+    box.titlePosition = 2;
+    CHECK(box.needsLayout);
+    [host layoutSubtreeIfNeeded];
+    RECT(box, 23, 32, 154, 36);
+    box.titlePosition = 0;
+    [host layoutSubtreeIfNeeded];
+    RECT(box, 20, 28, 160, 42);
+    box.boxType = 4;
+    CHECK(box.needsLayout);
+    [host layoutSubtreeIfNeeded];
+    RECT(box, 23, 32, 154, 36);
+    box.boxType = 0;
+    [host layoutSubtreeIfNeeded];
+    RECT(box, 20, 28, 160, 42);
 }
 
 static BOOL refused(NSString *format, NSDictionary *views) {
