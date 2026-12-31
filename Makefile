@@ -553,6 +553,8 @@ SWIFT_FW_EXTRA_ExtensionKit := $(EXTENSIONKIT_OBJ)
 SWIFT_FW_MACOS_ExtensionKit := 14.0
 SWIFT_FW_MACOS_ExtensionFoundation := 14.0
 SWIFT_FW_DEPS_AppIntents := ExtensionFoundation
+SWIFT_FW_DEPS_TipKit := Combine SwiftUI
+SWIFT_FW_MACOS_TipKit := 14.0
 # fileImporter takes UTTypes.
 SWIFT_FW_EXTRA_SwiftUI = $(call late_swift_lib,UniformTypeIdentifiers)
 # A framework can name a later deployment target, like the tests below:
@@ -621,7 +623,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
                   controlstyles coregraphics darwin extensions formatstyle formatters geometry gestures listformatter lists mediatimes \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
-                  openurl quicklook regressions scenes scrollbars shapestyles storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg tables textstyles toolbars uttype \
+                  openurl quicklook regressions scenes scrollbars shapestyles storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg tables textstyles tipkit toolbars uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour conc3behaviour fnd2behaviour langbehaviour std2behaviour std3behaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
@@ -666,6 +668,7 @@ SWLIB_LIBS_gestures = $(SWLIB_LIBS_swiftuiactions)
 SWLIB_LIBS_mediatimes = $(FOUNDATION) $(FOUNDATION_COMBINE) $(call objc_fw_lib,AVFoundation) $(call late_swift_lib,CoreMedia) $(call late_swift_lib,AVFoundation) $(LIBCONCURRENCY)
 SWLIB_LIBS_extensions = $(SWLIB_LIBS_swiftuiactions) $(foreach f,ExtensionFoundation ExtensionKit AppIntents,$(call swift_fw_lib,$(f)))
 SWLIB_LIBS_controlstyles = $(SWLIB_LIBS_swiftuiactions)
+SWLIB_LIBS_tipkit = $(SWLIB_SWIFTUI) $(call swift_fw_lib,TipKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_tables = $(SWLIB_LIBS_swiftuiactions)
 SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
