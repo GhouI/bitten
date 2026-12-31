@@ -251,11 +251,12 @@ BOOL bn_is_text_color(NSColor *c) {
 - (void)setFloatValue:(float)v { self.objectValue = @(v); }
 
 - (NSFont *)_bn_font { return self.font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
+- (BOOL)_bn_dimsText { return !self.isEnabled; }
 - (NSDictionary *)_bn_textAttributes {
     NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
     p.alignment = _alignment;
     p.lineBreakMode = _lineBreakMode;
-    NSColor *color = self.isEnabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    NSColor *color = self._bn_dimsText ? [NSColor disabledControlTextColor] : [NSColor labelColor];
     if ([self respondsToSelector:@selector(textColor)]) {
         NSColor *c = ((NSColor * (*)(id, SEL))objc_msgSend)(self, @selector(textColor));
         if (c && (self.isEnabled || !bn_is_text_color(c))) color = c;
@@ -461,6 +462,8 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
 }
 - (void)setButtonType:(NSButtonType)type {
     objc_setAssociatedObject(self, @selector(setButtonType:), @(type), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _imageDimsWhenDisabled = type != NSButtonTypeSwitch && type != NSButtonTypeRadio;
+    [self._bn_button setButtonType:type];
 }
 - (NSUInteger)highlightsBy {
     return [objc_getAssociatedObject(self, @selector(highlightsBy)) unsignedIntegerValue];
@@ -503,10 +506,10 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
     c->_alternateTitle = [_alternateTitle copy];
     c->_alternateImage = _alternateImage;
     c->_backgroundColor = [_backgroundColor copy];
-    c->_imageDimsWhenDisabled = _imageDimsWhenDisabled;
     c->_showsBorderOnlyWhileMouseInside = _showsBorderOnlyWhileMouseInside;
     NSButton *b = self._bn_button;
     [c setButtonType:b ? b._bn_buttonType : self._bn_buttonType];
+    c->_imageDimsWhenDisabled = _imageDimsWhenDisabled;
     c.highlightsBy = self.highlightsBy;
     c.showsStateBy = self.showsStateBy;
     c.transparent = self.isTransparent;
@@ -606,6 +609,7 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
         rect = [self _bn_faceForBounds:rect inView:self.controlView];
     return [super drawingRectForBounds:rect];
 }
+- (BOOL)_bn_dimsText { return !self.isEnabled && (self._bn_isCheck || self.imageDimsWhenDisabled); }
 - (NSRect)titleRectForBounds:(NSRect)rect {
     if (self._bn_isCheck) return NSMakeRect(rect.origin.x + 20, rect.origin.y, MAX(0, rect.size.width - 20), rect.size.height);
     NSRect r = [super titleRectForBounds:rect];
@@ -621,7 +625,10 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
 }
 - (NSImage *)_bn_imageShown {
     if (self.imagePosition == NSNoImage) return nil;
-    return self.state == NSControlStateValueOn && _alternateImage ? _alternateImage : self.image;
+    NSButton *b = self._bn_button;
+    NSButtonType type = b ? b._bn_buttonType : self._bn_buttonType;
+    BOOL alternate = type == NSButtonTypeMomentaryChange ? self.isHighlighted : self.state == NSControlStateValueOn;
+    return alternate ? (b.alternateImage ?: _alternateImage ?: self.image) : self.image;
 }
 - (BOOL)_bn_showsTitle { return self.stringValue.length && self.imagePosition != NSImageOnly; }
 - (void)_bn_layOut:(NSRect)bounds image:(NSRect *)image title:(NSRect *)title {
@@ -674,7 +681,9 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
     if (self._bn_showsTitle) [self drawTitle:self._bn_titleShown withFrame:[self titleRectForBounds:frame] inView:view];
 }
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)controlView {
-    [image drawInRect:frame];
+    BOOL dim = !self.isEnabled && self.imageDimsWhenDisabled;
+    NSColor *color = dim ? NSColor.disabledControlTextColor : OWNER.contentTintColor ?: NSColor.controlTextColor;
+    bn_draw_button_image(image, frame, color, dim);
 }
 - (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView {
     NSSize s = title.size;
@@ -919,6 +928,10 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
     NSCell *c = objc_getAssociatedObject(self, &kCellKey);
     if (!c) {
         c = [[[[self class] cellClass] alloc] initTextCell:@""];
+        if ([self isKindOfClass:[NSButton class]] && [c isKindOfClass:[NSButtonCell class]]) {
+            NSButtonType type = [(NSButton *)self _bn_buttonType];
+            if (type == NSButtonTypeSwitch || type == NSButtonTypeRadio) ((NSButtonCell *)c).imageDimsWhenDisabled = NO;
+        }
         if ([self isKindOfClass:[NSTextField class]] && [c isKindOfClass:[NSTextFieldCell class]]) {
             NSTextField *tf = (NSTextField *)self;
             NSTextFieldCell *tc = (NSTextFieldCell *)c;

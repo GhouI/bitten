@@ -96,6 +96,19 @@ CGFloat bn_button_radius(NSBezelStyle style, NSControlSize size, NSRect face) {
     }
 }
 
+void bn_draw_button_image(NSImage *image, NSRect frame, NSColor *tint, BOOL dim) {
+    if (!dim || image.isTemplate) {
+        [image _bn_drawTemplateInRect:frame color:tint];
+        return;
+    }
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    CGContextSetAlpha(c, 0.5);
+    CGContextBeginTransparencyLayerWithRect(c, frame, NULL);
+    [image drawInRect:frame];
+    CGContextEndTransparencyLayer(c);
+    CGContextRestoreGState(c);
+}
 static BOOL is_dark(NSColor *color) {
     NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
     return c && 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent < 0.6;
@@ -241,7 +254,12 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     [self invalidateIntrinsicContentSize];
     self.needsDisplay = YES;
 }
-- (void)setButtonType:(NSButtonType)t { _type = t; self.needsDisplay = YES; }
+- (void)setButtonType:(NSButtonType)t {
+    _type = t;
+    NSButtonCell *cell = [self _bn_existingCell];
+    if ([cell isKindOfClass:[NSButtonCell class]]) cell.imageDimsWhenDisabled = !self._bn_isCheck;
+    self.needsDisplay = YES;
+}
 - (NSControlStateValue)state { return _state; }
 - (void)setState:(NSControlStateValue)s {
     _state = s;
@@ -328,6 +346,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     CGFloat w = all.width, h = all.height;
     NSEdgeInsets in = self.alignmentRectInsets;
     if (self._bn_isCheck) return NSMakeSize(w + 20 - in.left, MAX(h, self.controlSize == NSControlSizeRegular ? 16 : 14));
+    if (!_bordered && _imagePosition == NSImageOnly && _image) return i;
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
     CGFloat height = button_height(_bezelStyle, self.controlSize, h);
     CGFloat pad = self.controlSize == NSControlSizeMini ? 6 : self.controlSize == NSControlSizeSmall ? 8
@@ -362,14 +381,17 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
         return;
     }
     BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
-    NSColor *fg = self.isEnabled ? (_tint ?: NSColor.controlTextColor) : NSColor.disabledControlTextColor;
+    NSButtonCell *cell = [self _bn_existingCell];
+    BOOL dim = !self.isEnabled && (![cell isKindOfClass:[NSButtonCell class]] || cell.imageDimsWhenDisabled);
+    NSColor *fg = (dim || (!self.isEnabled && self._bn_isCheck)) ? NSColor.disabledControlTextColor : (_tint ?: NSColor.controlTextColor);
     BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
                     (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);
     if (_bordered && !self._bn_isCheck && !_tint && self.isEnabled && (_bezelColor ? is_dark(_bezelColor) : accented))
         fg = NSColor.whiteColor;
-    NSImage *img = on && _alternateImage ? _alternateImage : _image;
+    BOOL alternate = _type == NSButtonTypeMomentaryChange ? pressed : on;
+    NSImage *img = alternate && _alternateImage ? _alternateImage : _image;
     NSSize is = img && _imagePosition != NSNoImage ? img.size : NSZeroSize;
-    NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
+    NSString *title = alternate && _alternateTitle.length ? _alternateTitle : self.title;
     NSAttributedString *text = [self _bn_text:title color:fg];
     NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
     NSRect content = b;
@@ -436,7 +458,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     }
     NSRect ir, tr;
     bn_button_layout(content, is, ts, _imagePosition, self._bn_isCheck, YES, &ir, &tr);
-    if (is.width) [img _bn_drawTemplateInRect:ir color:_tint ?: fg];
+    if (is.width) bn_draw_button_image(img, ir, _tint ?: fg, dim);
     if (ts.width) {
         CGContextRef c = [NSGraphicsContext currentContext].CGContext;
         CGContextSaveGState(c);
