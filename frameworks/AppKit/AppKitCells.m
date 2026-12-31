@@ -662,7 +662,9 @@ PASS(NSFont *, font, font, setFont)
     if (self._bn_showsTitle) [self drawTitle:self._bn_titleShown withFrame:[self titleRectForBounds:frame] inView:view];
 }
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)frame inView:(NSView *)controlView {
-    [image drawInRect:frame];
+    BOOL dim = !self.isEnabled && self.imageDimsWhenDisabled;
+    NSColor *color = dim ? NSColor.disabledControlTextColor : OWNER.contentTintColor ?: NSColor.controlTextColor;
+    bn_draw_button_image(image, frame, color, dim);
 }
 - (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView {
     NSSize s = title.size;

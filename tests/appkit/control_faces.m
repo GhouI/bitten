@@ -153,6 +153,21 @@ int main(void) {
             NSRectFill(r);
             return YES;
         }];
+        NSButton *tile = [NSButton buttonWithImage:mark target:nil action:NULL];
+        tile.bordered = NO;
+        [tile sizeToFit];
+        CHECK(NSEqualSizes(tile.frame.size, mark.size));
+        NSButtonCell *tileCell = tile.cell;
+        tile.enabled = NO;
+        for (int viaCell = 0; viaCell < 2; viaCell++) {
+            for (int dim = 0; dim < 2; dim++) {
+                tileCell.imageDimsWhenDisabled = dim;
+                if (viaCell) drawn_in(tile, ^{ [tileCell drawWithFrame:tile.bounds inView:tile]; });
+                else draw_view(tile);
+                CHECK(px[5][5][2] > 240);
+                CHECK(dim ? px[5][5][0] > 60 && px[5][5][0] < 200 : px[5][5][0] < 10);
+            }
+        }
         for (int cells = 0; cells < 2; cells++) {
             NSButton *b = [[NSButton alloc] initWithFrame:whole];
             if (cells) b.cell = [[Painter alloc] initTextCell:@""];

@@ -39,6 +39,19 @@ NSRect bn_bezel_rect(NSRect b, NSEdgeInsets in, CGFloat height, BOOL flipped) {
     return b;
 }
 
+void bn_draw_button_image(NSImage *image, NSRect frame, NSColor *tint, BOOL dim) {
+    if (!dim || image.isTemplate) {
+        [image _bn_drawTemplateInRect:frame color:tint];
+        return;
+    }
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    CGContextSetAlpha(c, 0.5);
+    CGContextBeginTransparencyLayerWithRect(c, frame, NULL);
+    [image drawInRect:frame];
+    CGContextEndTransparencyLayer(c);
+    CGContextRestoreGState(c);
+}
 static BOOL is_dark(NSColor *color) {
     NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
     return c && 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent < 0.6;
@@ -260,6 +273,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     CGFloat w = all.width, h = all.height;
     NSEdgeInsets in = self.alignmentRectInsets;
     if (self._bn_isCheck) return NSMakeSize(w + 20 - in.left, MAX(h, self.controlSize == NSControlSizeRegular ? 16 : 14));
+    if (!_bordered && _imagePosition == NSImageOnly && _image) return i;
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
     if (_bezelStyle == NSBezelStylePush) return NSMakeSize(w + 24, bn_push_height_for(h, self.controlSize));
     return NSMakeSize(w + 24, MAX(h + 8, 22));
@@ -293,7 +307,9 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
         return;
     }
     BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
-    NSColor *fg = self.isEnabled ? (_tint ?: NSColor.controlTextColor) : NSColor.disabledControlTextColor;
+    NSButtonCell *cell = [self _bn_existingCell];
+    BOOL dim = !self.isEnabled && (![cell isKindOfClass:[NSButtonCell class]] || cell.imageDimsWhenDisabled);
+    NSColor *fg = dim ? NSColor.disabledControlTextColor : (_tint ?: NSColor.controlTextColor);
     NSRect content = b;
     if (self._bn_isCheck) {
         BOOL mixed = _state == NSControlStateValueMixed;
@@ -351,7 +367,8 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
         [[NSColor.labelColor colorWithAlphaComponent:0.1] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:b xRadius:4 yRadius:4] fill];
     }
-    NSImage *img = on && _alternateImage ? _alternateImage : _image;
+    BOOL alternate = _type == NSButtonTypeMomentaryChange ? pressed : on;
+    NSImage *img = alternate && _alternateImage ? _alternateImage : _image;
     NSSize is = img && _imagePosition != NSNoImage ? img.size : NSZeroSize;
     if (is.width > 0 && is.height > 0 && content.size.width > 0 && content.size.height > 0) {
         if (_imageScaling == NSImageScaleAxesIndependently) is = content.size;
@@ -360,12 +377,12 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
                  (is.width > content.size.width || is.height > content.size.height))
             is = fit(is, content.size);
     }
-    NSString *title = on && _alternateTitle.length ? _alternateTitle : self.title;
+    NSString *title = alternate && _alternateTitle.length ? _alternateTitle : self.title;
     NSAttributedString *text = [self _bn_text:title color:fg];
     NSSize ts = _imagePosition == NSImageOnly || !title.length ? NSZeroSize : text.size;
     NSRect ir, tr;
     bn_button_layout(content, is, ts, _imagePosition, self._bn_isCheck, YES, &ir, &tr);
-    if (is.width) [img _bn_drawTemplateInRect:ir color:_tint ?: fg];
+    if (is.width) bn_draw_button_image(img, ir, _tint ?: fg, dim);
     if (ts.width) {
         CGContextRef c = [NSGraphicsContext currentContext].CGContext;
         CGContextSaveGState(c);
