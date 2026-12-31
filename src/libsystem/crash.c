@@ -111,7 +111,7 @@ static void crash_frames(int fd, int n, uintptr_t *fp) {
     for (; n < 64 && fp && ((uintptr_t)fp & 7) == 0 && readable(fp, 16); n++) {
         if (!fp[1]) break;
         crash_line(fd, n, fp[1]);
-        uintptr_t *next = (uintptr_t *)fp[0];
+        uintptr_t *next = (uintptr_t *)dx_frame_pointer(fp[0]);
         if (next <= fp || (uintptr_t)next - (uintptr_t)fp > (64u << 20)) break;
         fp = next;
     }
@@ -197,7 +197,8 @@ void dx_crash_report(int hsig, siginfo_t *hi, void *hctx) {
     /* a fault on a call through a bad pointer leaves the return address on top */
     uintptr_t *sp = (uintptr_t *)g[REG_RSP];
     if (readable(sp, 8)) crash_line(fd, 1, sp[0]);
-    crash_frames(fd, 2, (uintptr_t *)g[REG_RBP]);
+    /* (marked already, when an async function had not saved it yet) */
+    crash_frames(fd, 2, (uintptr_t *)dx_frame_pointer((uintptr_t)g[REG_RBP]));
     if (fd != 2) close(fd);
 }
 

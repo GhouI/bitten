@@ -144,6 +144,8 @@ intptr_t dx_image_slide(uint32_t i);
 int dx_image_is_bound(uint32_t i); /* its fixups are applied */
 
 /* ---- exceptions ------------------------------------------------------- */
+/* A saved frame pointer: Swift's async functions set bit 60 of the caller's. */
+static inline uintptr_t dx_frame_pointer(uintptr_t saved) { return saved & ~((uintptr_t)1 << 60); }
 void dx_unwind_sync(void); /* before starting an unwind with the host's _Unwind_* */
 /* The C++ exception runtime (src/frameworks/cxx/exception.c), which
  * Objective-C exceptions are built on. `type` is an Itanium type_info. */
