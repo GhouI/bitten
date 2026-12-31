@@ -86,8 +86,7 @@ public struct Duration: Sendable {
   }
 
   internal var _doubleSeconds: Double {
-    let c = components
-    return Double(c.seconds) + Double(c.attoseconds) / 1e18
+    return Double(_attoseconds) / 1e18   // (rounded once: the sum of its parts rounds twice)
   }
 
   public static func seconds<T: BinaryInteger>(_ seconds: T) -> Duration { return _fromSeconds(Int64(seconds)) }

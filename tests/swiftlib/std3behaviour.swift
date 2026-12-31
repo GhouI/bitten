@@ -48,6 +48,11 @@ func whole<S: BinaryFloatingPoint>(_ v: S) -> String {
 
 @inline(never) func short<T: FixedWidthInteger>(_ v: Double, _: T.Type) -> T { return T(v) }
 
+/// FNV-1a over text.
+struct Hasher64 {
+  var value: UInt64 = 0xcbf29ce484222325
+  mutating func add(_ s: String) { for b in s.utf8 { value = (value ^ UInt64(b)) &* 0x100000001b3 } }
+}
 func std3Cases() -> [String] {
   var out: [String] = []
   func add(_ s: String) { out.append(s) }
@@ -103,6 +108,35 @@ func std3Cases() -> [String] {
   let wide: [Int128] = [q + 1, -q - 1, q + 3, q + 5, .max, .min, (one << 77) + (one << 24), half, half + 1, q + 2048, q + 2049, 2 * q - 1]
   for i in wide { add("\(i) \(Double(i)) \(Float(i)) \(Float80(i)) \(Double(exactly: i) as Any) \(Float80(exactly: i) as Any)") }
   add("\(Double(UInt128.max)) \(Float(UInt128.max)) \(Float80(UInt128.max))")
+  // numbers and title forms of every scalar
+  var numbers: [String] = [], titles = 0, own = 0
+  var sum = 0.0
+  for v in UInt32(0)...0x10FFFF {
+    guard let s = Unicode.Scalar(v) else { continue }
+    if let n = s.properties.numericValue {
+      sum += Double(v) * n.remainder(dividingBy: 1000)
+      if n > 1e6 { numbers.append("\(String(v, radix: 16))=\(n)") }
+    }
+    if s.properties.titlecaseMapping != s.properties.uppercaseMapping { titles += 1 }
+    if s.properties.titlecaseMapping == String(s) { own += 1 }
+  }
+  add("numbers \(numbers) \(sum)")
+  add("titles \(titles) \(own)")
+  add("whole \("一二十百千萬億Ⅳ½٣a".map { $0.wholeNumberValue })")
+  // text of durations, and of powers of two
+  add("durations \([1.50025, 0.1, 1e-9, 123456.789, -2.7, 1e10, 0.3].map { Duration.seconds($0).description })")
+  add("duration parts \(Duration(secondsComponent: 7, attosecondsComponent: 123_456_789_012_345_678)) \(Duration.nanoseconds(1_500_250_001))")
+  var floats = Hasher64(), doubles = Hasher64(), few: [String] = []
+  for e in -149...127 {
+    let f = Float(sign: .plus, exponent: e, significand: 1)
+    floats.add("\(f) \(f.nextUp) \(f.nextDown)")
+    if e % 29 == 0 { few.append("\(f)") }
+  }
+  for e in -1074...1023 {
+    let d = Double(sign: .minus, exponent: e, significand: 1)
+    doubles.add("\(d) \(d.nextUp) \(d.nextDown)")
+  }
+  add("powers of two \(few) \(floats.value) \(doubles.value)")
   return out
 }
 
@@ -207,6 +241,12 @@ let expected_std3behaviour: [String] = [
   "18446744073709553665 1.8446744073709556e+19 1.8446744e+19 1.8446744073709553664e+19 nil nil",
   "36893488147419103231 3.6893488147419103e+19 3.689349e+19 3.6893488147419103232e+19 nil nil",
   "3.402823669209385e+38 inf 3.4028236692093846346e+38",
+  "numbers [\"4eac=1e+16\", \"4ebf=100000000.0\", \"5104=100000000.0\", \"5146=1000000000000.0\", \"79ed=1000000000.0\", \"16b5f=100000000.0\", \"16b60=10000000000.0\", \"16b61=1000000000000.0\", \"1eca1=10000000.0\", \"1eca2=20000000.0\"] 1642547035.4232142",
+  "titles 135 1110557",
+  "whole [Optional(1), Optional(2), Optional(10), Optional(100), Optional(1000), Optional(10000), Optional(100000000), Optional(4), nil, Optional(3), nil]",
+  "durations [\"1.50025 seconds\", \"0.1 seconds\", \"1e-09 seconds\", \"123456.789 seconds\", \"-2.7 seconds\", \"10000000000.0 seconds\", \"0.3 seconds\"]",
+  "duration parts 7.123456789012346 seconds 1.500250001 seconds",
+  "powers of two [\"2.2e-44\", \"1.2037062e-35\", \"6.4623485e-27\", \"3.469447e-18\", \"1.8626451e-09\", \"1.0\", \"5.368709e+08\", \"2.8823038e+17\", \"1.5474251e+26\", \"8.307675e+34\"] 4394606778232998063 18236951477298391480",
 ]
 
 @_silgen_name("swl_std3behaviour_all") public func stdlibAll() -> Int {
