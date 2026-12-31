@@ -185,7 +185,7 @@ ROLE(alternateSelectedControlColor, selectedContentBackgroundColor)
 ROLE(selectedKnobColor, selectedControlColor)
 ROLE(scrollBarColor, controlBackgroundColor)
 ROLE(knobColor, controlColor)
-ROLE(headerColor, controlBackgroundColor)
+ROLE(headerColor, systemGrayColor)
 ROLE(windowFrameColor, separatorColor)
 - (NSColor *)colorUsingColorSpaceName:(NSString *)name device:(NSDictionary *)device { return [self colorUsingColorSpaceName:name]; }
 - (NSColor *)colorUsingColorSpaceName:(NSString *)name {

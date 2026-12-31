@@ -18,7 +18,8 @@
  * "inf", "-inf", "nan" ("-nan", "snan" and payloads "nan(0x1)" in debug
  * form), "0.0", "-0.0". The shortest digits are found by asking printf for
  * 1, 2, ... significant digits and keeping the first that round-trips:
- * printf rounds correctly, so that string is the nearest of its length. */
+ * printf rounds correctly, so that string is the nearest of its length.
+ * (Powers of two need one more look: see shortest_digits.) */
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -30,24 +31,35 @@
 
 enum fkind { F32, F64, F80 };
 
+static int reads_as(enum fkind k, const char *text, long double v) {
+    return k == F32 ? strtof(text, NULL) == (float)v : k == F64 ? strtod(text, NULL) == (double)v : strtold(text, NULL) == v;
+}
+/* Adds one to the last digit of d[.ddd]e[+-]XX; 0 when all are nines. */
+static int next_digits(char *text) {
+    for (char *c = strchr(text, 'e') - 1; c >= text; c--) {
+        if (*c == '.') continue;
+        if (*c != '9') {
+            ++*c;
+            return 1;
+        }
+        *c = '0';
+    }
+    return 0;
+}
+
 /* Shortest round-trip digits of a finite, nonzero, positive value: the
  * digits (no point) into `digits`, and the decimal exponent e such that the
  * value is 0.d1d2... x 10^e. Returns the number of digits. */
 static int shortest_digits(enum fkind k, long double v, char *digits, int *exp10) {
-    int maxp = k == F32 ? 9 : k == F64 ? 17 : 21;
+    int maxp = k == F32 ? 9 : k == F64 ? 17 : 21, whole;
+    /* The values that read as a power of two reach twice as far above it as
+     * below: when the nearest digits, below, don't, the next above may. */
+    int power = frexpl(v, &whole) == 0.5L;
     char tmp[64];
     for (int p = 1; p <= maxp; p++) {
-        int ok;
-        if (k == F32) {
-            snprintf(tmp, sizeof tmp, "%.*e", p - 1, (double)(float)v);
-            ok = strtof(tmp, NULL) == (float)v;
-        } else if (k == F64) {
-            snprintf(tmp, sizeof tmp, "%.*e", p - 1, (double)v);
-            ok = strtod(tmp, NULL) == (double)v;
-        } else {
-            snprintf(tmp, sizeof tmp, "%.*Le", p - 1, v);
-            ok = strtold(tmp, NULL) == v;
-        }
+        snprintf(tmp, sizeof tmp, "%.*Le", p - 1, v);
+        int ok = reads_as(k, tmp, v);
+        if (!ok && power && next_digits(tmp)) ok = reads_as(k, tmp, v);
         if (ok || p == maxp) {
             /* tmp is d[.ddd]e[+-]XX */
             int n = 0;

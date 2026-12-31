@@ -347,7 +347,7 @@ static void set_formatter_values(NSFormatter *f, NSDictionary *attrs) {
     NSView *v = [[c alloc] initWithFrame:frame];
     if (!v) return nil;
     _objects[idx] = v;
-    bn_nib_decode_view(v, self);
+    bn_nib_decode_view(v, self, YES);
     return v;
 }
 - (id)decodeWindow {

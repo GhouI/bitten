@@ -22,4 +22,4 @@ id bn_framework_init_frame(__attribute__((ns_consumed)) id obj, NSRect frame) __
 id bn_framework_init(__attribute__((ns_consumed)) id obj) __attribute__((ns_returns_retained));
 
 /* The keys every view has in a nib. */
-void bn_nib_decode_view(NSView *view, NSCoder *coder);
+void bn_nib_decode_view(NSView *view, NSCoder *coder, BOOL customView);

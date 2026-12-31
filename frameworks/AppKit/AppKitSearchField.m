@@ -49,7 +49,7 @@ static const char kSearchFieldKey;
 @implementation NSSearchField (BittenSearchField)
 - (BNSearchFieldState *)_bn_sf { return assoc_box(self, &kSearchFieldKey, [BNSearchFieldState class]); }
 SEARCH_STATE
-- (BOOL)centersPlaceholder { return [assoc(self, @selector(centersPlaceholder)) boolValue]; }
+- (BOOL)centersPlaceholder { return [assoc(self, @selector(centersPlaceholder)) ?: @YES boolValue]; }
 - (void)setCentersPlaceholder:(BOOL)flag { set_assoc(self, @selector(centersPlaceholder), @(flag)); }
 - (void)setCenteredLook:(BOOL)flag { self.centersPlaceholder = flag; }
 - (NSMenu *)searchMenuTemplate { return [(NSSearchFieldCell *)self.cell searchMenuTemplate]; }
