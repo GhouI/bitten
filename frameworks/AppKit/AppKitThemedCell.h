@@ -29,6 +29,7 @@ void bn_draw_menu_arrows(NSRect frame, BOOL single, NSColor *ink);
  * or at the left (`leading`), the image on the side its position names. */
 void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePosition position, BOOL leading, BOOL flipped,
                       NSRect *imageRect, NSRect *titleRect);
+void bn_draw_button_image(NSImage *image, NSRect frame, NSColor *tint, BOOL dim);
 
 @interface NSButton (BittenThemed)
 - (NSButtonType)_bn_buttonType;
