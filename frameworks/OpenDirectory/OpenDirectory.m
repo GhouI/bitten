@@ -4,6 +4,7 @@
 #import <OpenDirectory/OpenDirectory.h>
 #include <grp.h>
 #include <pwd.h>
+#include <string.h>
 
 NSString *const ODFrameworkErrorDomain = @"com.apple.OpenDirectory";
 ODRecordType const kODRecordTypeUsers = @"dsRecTypeStandard:Users", kODRecordTypeGroups = @"dsRecTypeStandard:Groups";
@@ -16,6 +17,18 @@ ODAttributeType const kODAttributeTypeRecordName = @"dsAttrTypeStandard:RecordNa
                       kODAttributeTypeMetaNodeLocation = @"dsAttrTypeStandard:AppleMetaNodeLocation",
                       kODAttributeTypeAllAttributes = @"dsAttributesAll", kODAttributeTypeStandardOnly = @"dsAttributesStandardAll",
                       kODAttributeTypeNativeOnly = @"dsAttributesNativeAll";
+ODAttributeType const kODAttributeTypeMetaRecordName = @"dsAttrTypeStandard:AppleMetaRecordName", kODAttributeTypeGUID = @"dsAttrTypeStandard:GeneratedUID";
+#define RECORDS(X) X(People) X(Computers) X(ComputerGroups) X(ComputerLists) X(Aliases) X(Hosts) X(Printers) X(Configuration) X(Services) X(Mounts)
+#define ATTRIBUTES(X) \
+    X(Picture) X(JPEGPhoto) X(FirstName) X(MiddleName) X(LastName) X(NamePrefix) X(NameSuffix) X(NickName) X(EMailAddress) X(PhoneNumber) \
+    X(MobileNumber) X(HomePhoneNumber) X(FAXNumber) X(PagerNumber) X(IMHandle) X(Department) X(JobTitle) X(Company) X(Building) X(Street) \
+    X(City) X(State) X(PostalCode) X(Country) X(Birthday) X(URL) X(Keywords) X(Note) X(Comment) X(Password) X(AuthenticationHint) \
+    X(AuthenticationAuthority) X(AltSecurityIdentities) X(GroupMembers) X(NestedGroups) X(SMBSID) X(SMBHome) X(HomeDirectory) \
+    X(HomeLocOwner) X(CreationTimestamp) X(ModificationTimestamp) X(IPAddress) X(ENetAddress) X(Version)
+#define RECORD(n) ODRecordType const kODRecordType##n = @"dsRecTypeStandard:" #n;
+#define ATTRIBUTE(n) ODAttributeType const kODAttributeType##n = @"dsAttrTypeStandard:" #n;
+RECORDS(RECORD)
+ATTRIBUTES(ATTRIBUTE)
 static NSString *const local = @"/Local/Default", *const search = @"/Search";
 
 static BOOL fail(NSError **error, NSInteger code, NSString *why) {
@@ -68,9 +81,14 @@ static NSArray *list(id oneOrMany) { return !oneOrMany ? nil : [oneOrMany isKind
 - (NSString *)description { return [NSString stringWithFormat:@"%@ (%@)", self.recordName, self.recordType]; }
 @end
 
+int mbr_uid_to_uuid(uint32_t, unsigned char *), mbr_gid_to_uuid(uint32_t, unsigned char *);
+static NSString *guid(int (*of)(uint32_t, unsigned char *), uint32_t number) {
+    unsigned char uuid[16];
+    return of(number, uuid) ? nil : [[NSUUID alloc] initWithUUIDBytes:uuid].UUIDString;
+}
 static ODRecord *user(const struct passwd *p) {
     NSString *full = [@(p->pw_gecos ?: "") componentsSeparatedByString:@","][0];
-    return [[ODRecord alloc] initWithDetails:@{
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:@{
         kODAttributeTypeRecordType : @[ kODRecordTypeUsers ],
         kODAttributeTypeRecordName : @[ @(p->pw_name) ],
         kODAttributeTypeFullName : @[ full.length ? full : @(p->pw_name) ],
@@ -80,6 +98,17 @@ static ODRecord *user(const struct passwd *p) {
         kODAttributeTypeUserShell : @[ @(p->pw_shell) ],
         kODAttributeTypeMetaNodeLocation : @[ local ],
     }];
+    NSString *uuid = guid(mbr_uid_to_uuid, p->pw_uid);
+    if (uuid) d[kODAttributeTypeGUID] = @[ uuid ];
+    /* where Linux desktops keep the picture chosen for an account */
+    for (NSString *picture in @[ [@"/var/lib/AccountsService/icons/" stringByAppendingString:@(p->pw_name)], [@(p->pw_dir) stringByAppendingPathComponent:@".face"] ]) {
+        NSData *data = [NSData dataWithContentsOfFile:picture];
+        if (!data.length) continue;
+        d[kODAttributeTypePicture] = @[ picture ];
+        if (data.length > 2 && !memcmp(data.bytes, "\xff\xd8\xff", 3)) d[kODAttributeTypeJPEGPhoto] = @[ data ];
+        break;
+    }
+    return [[ODRecord alloc] initWithDetails:d];
 }
 static ODRecord *group(const struct group *g) {
     NSMutableArray *members = [NSMutableArray array];
@@ -91,6 +120,8 @@ static ODRecord *group(const struct group *g) {
         kODAttributeTypeMetaNodeLocation : @[ local ],
     }];
     if (members.count) d[kODAttributeTypeGroupMembership] = members;
+    NSString *uuid = guid(mbr_gid_to_uuid, g->gr_gid);
+    if (uuid) d[kODAttributeTypeGUID] = @[ uuid ];
     return [[ODRecord alloc] initWithDetails:d];
 }
 static NSArray<ODRecord *> *records(NSArray *types) {
