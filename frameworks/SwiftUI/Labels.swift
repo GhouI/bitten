@@ -11,6 +11,7 @@ public struct Label<Title: View, Icon: View>: View {
   public var body: Never { return fatalError("Label has no body") }
   nonisolated public static func _makeView(view: _GraphValue<Label>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
+    if let o = inputs._styled(LabelStyleConfiguration(title: .init(make: _part(v.title)), icon: .init(make: _part(v.icon)))) { return o }
     let style = inputs.environment._labelStyle
     if style == .stacked {
       var icon = inputs
@@ -70,34 +71,9 @@ extension EnvironmentValues {
     set { self[_LabelStyleKey.self] = newValue }
   }
 }
-public struct TitleAndIconLabelStyle: LabelStyle {
-  public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return EmptyView() }
-}
-public struct IconOnlyLabelStyle: LabelStyle {
-  public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return EmptyView() }
-}
-public struct TitleOnlyLabelStyle: LabelStyle {
-  public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return EmptyView() }
-}
-public struct DefaultLabelStyle: LabelStyle {
-  public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return EmptyView() }
-}
-extension LabelStyle where Self == TitleAndIconLabelStyle { public static var titleAndIcon: TitleAndIconLabelStyle { return .init() } }
-extension LabelStyle where Self == IconOnlyLabelStyle { public static var iconOnly: IconOnlyLabelStyle { return .init() } }
-extension LabelStyle where Self == TitleOnlyLabelStyle { public static var titleOnly: TitleOnlyLabelStyle { return .init() } }
-extension LabelStyle where Self == DefaultLabelStyle { public static var automatic: DefaultLabelStyle { return .init() } }
 extension View {
-  public func labelStyle<S: LabelStyle>(_ style: S) -> some View {
-    let a: _LabelAppearance = style is IconOnlyLabelStyle ? .iconOnly : style is TitleOnlyLabelStyle ? .titleOnly : .titleAndIcon
-    return environment(\._labelStyle, a)
-  }
   /// Controls inside leave out their labels (the label still names them).
   public func labelsHidden() -> some View { return environment(\._labelsHidden, true) }
-  public func labeledContentStyle<S: LabeledContentStyle>(_ style: S) -> some View { return self }
 }
 
 public struct LabeledContent<Label, Content> {
@@ -108,6 +84,7 @@ extension LabeledContent: View where Label: View, Content: View {
   public var body: Never { return fatalError("LabeledContent has no body") }
   nonisolated public static func _makeView(view: _GraphValue<LabeledContent>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
+    if let o = inputs._styled(LabeledContentStyleConfiguration(label: .init(make: _part(v.label)), content: .init(make: _part(v.content)))) { return o }
     var secondary = inputs
     secondary.environment._foregroundStyle = AnyShapeStyle(HierarchicalShapeStyle.secondary)
     if inputs.environment._labelsHidden { return _ViewOutputs(_makeNode(v.content, inputs: inputs.named("content"))) }
@@ -135,6 +112,22 @@ extension LabeledContent where Label == Text, Content: View {
   }
 }
 extension LabeledContent where Label == Text, Content == Text {
+  @_disfavoredOverload
+  public init<S1: StringProtocol, S2: StringProtocol>(_ title: S1, value: S2) {
+    label = Text(title)
+    content = Text(value)
+  }
+  public init<F: FormatStyle>(_ titleKey: LocalizedStringKey, value: F.FormatInput, format: F)
+  where F.FormatInput: Equatable, F.FormatOutput == String {
+    label = Text(titleKey)
+    content = Text(value, format: format)
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, F: FormatStyle>(_ title: S, value: F.FormatInput, format: F)
+  where F.FormatInput: Equatable, F.FormatOutput == String {
+    label = Text(title)
+    content = Text(value, format: format)
+  }
   public init<S: StringProtocol>(_ titleKey: LocalizedStringKey, value: S) {
     label = Text(titleKey)
     content = Text(value)
@@ -151,6 +144,7 @@ public struct GroupBox<Label: View, Content: View>: View {
   public var body: Never { return fatalError("GroupBox has no body") }
   nonisolated public static func _makeView(view: _GraphValue<GroupBox>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
+    if let o = inputs._styled(GroupBoxStyleConfiguration(label: .init(make: _part(v.label)), content: .init(make: _part(v.content)))) { return o }
     let box = _PaddingNode(insets: EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8), environment: inputs.environment,
                            children: [_makeNode(v.content, inputs: inputs.named("content"))])
     let bg = _ShapeNode(shape: RoundedRectangle(cornerRadius: 6), paint: _Paint(r: 0, g: 0, b: 0, a: 0.05), eoFill: false,

@@ -255,11 +255,13 @@ public struct Menu<Label: View, Content: View>: View {
 public protocol MenuStyle {}
 public struct ButtonMenuStyle: MenuStyle { public init() {} }
 public struct BorderlessButtonMenuStyle: MenuStyle { public init() {} }
+public struct BorderedButtonMenuStyle: MenuStyle { public init() {} }
 public struct DefaultMenuStyle: MenuStyle { public init() {} }
 extension MenuStyle where Self == ButtonMenuStyle { public static var button: ButtonMenuStyle { return .init() } }
 extension MenuStyle where Self == BorderlessButtonMenuStyle {
   public static var borderlessButton: BorderlessButtonMenuStyle { return .init() }
 }
+extension MenuStyle where Self == BorderedButtonMenuStyle { public static var borderedButton: BorderedButtonMenuStyle { return .init() } }
 extension MenuStyle where Self == DefaultMenuStyle { public static var automatic: DefaultMenuStyle { return .init() } }
 extension View {
   public func menuStyle<S: MenuStyle>(_ style: S) -> some View { return self }

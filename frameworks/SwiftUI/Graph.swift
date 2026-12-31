@@ -626,6 +626,8 @@ internal class _ViewNode {
   func tap() {}
   /// Where a press that may become a tap began.
   func press(at point: CGPoint) {}
+  /// The mouse button came up again, wherever that was.
+  func released() {}
   /// A drag from `start` now at `point`; true when this node took it.
   func drag(from start: CGPoint, to point: CGPoint, ended: Bool) -> Bool { return false }
   /// The scroll wheel over `point`; true when something scrolled.

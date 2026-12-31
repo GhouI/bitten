@@ -39,7 +39,17 @@ public struct Toggle<Label: View>: View {
   public var body: Never { return fatalError("Toggle has no body") }
   nonisolated public static func _makeView(view: _GraphValue<Toggle>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
+    if let o = inputs._styled(ToggleStyleConfiguration(label: .init(make: _part(v.label)), isOn: v.isOn, isMixed: false)) { return o }
     let on = v.isOn.wrappedValue
+    if inputs.environment._toggleStyle == .button {
+      let binding = v.isOn
+      var label = inputs.named("label")
+      if on { label.environment._foregroundStyle = AnyShapeStyle(Color.white) }
+      let button = _ButtonNode(label: _makeLabelNode(v.label, inputs: label), action: { binding.wrappedValue.toggle() },
+                               style: on ? .prominent : .bordered, environment: inputs.environment)
+      button.menuItems = { [unowned button] in _toggleItems(button, binding) }
+      return _ViewOutputs(button)
+    }
     let isSwitch = inputs.environment._toggleStyle == .switch
     let mark = _ControlNode(environment: inputs.environment, children: [
       _ToggleMarkNode(on: on, isSwitch: isSwitch, environment: inputs.environment),
@@ -55,15 +65,17 @@ public struct Toggle<Label: View>: View {
                               : [sized, _makeNode(v.label, inputs: inputs.named("label"))]),
     ])
     row.onTap = { _ in binding.wrappedValue.toggle() }
-    row.menuItems = { [unowned row] in
-      var e = _MenuItemEntry(title: row.menuTitle, action: { binding.wrappedValue.toggle() }, shortcut: row.environment._keyboardShortcut)
-      e.on = binding.wrappedValue
-      e.enabled = row.environment.isEnabled
-      e.systemImage = row.menuSymbol
-      return [e]
-    }
+    row.menuItems = { [unowned row] in _toggleItems(row, binding) }
     return _ViewOutputs(row)
   }
+}
+/// A toggle in a menu.
+private func _toggleItems(_ node: _ViewNode, _ isOn: Binding<Bool>) -> [_MenuItemEntry] {
+  var e = _MenuItemEntry(title: node.menuTitle, action: { isOn.wrappedValue.toggle() }, shortcut: node.environment._keyboardShortcut)
+  e.on = isOn.wrappedValue
+  e.enabled = node.environment.isEnabled
+  e.systemImage = node.menuSymbol
+  return [e]
 }
 extension Toggle where Label == Text {
   public init(_ titleKey: LocalizedStringKey, isOn: Binding<Bool>) {
@@ -107,7 +119,7 @@ internal final class _ToggleMarkNode: _ViewNode {
   override func hitsContent(_ point: CGPoint) -> Bool { return frame._contains(point) }
   override func draw(_ context: CGContext) {
     let f = frame
-    let accent = Color.accentColor.resolve(in: environment).paint
+    let accent = (environment.tintColor ?? .accentColor).resolve(in: environment).paint
     // Off: a grey track (switch) or a light box (checkbox), each with a
     // thin edge, as AppKit draws them in light and dark appearances.
     let dark = environment.colorScheme == .dark
@@ -137,31 +149,6 @@ internal final class _ToggleMarkNode: _ViewNode {
     }
   }
 }
-internal enum _ToggleAppearance { case automatic, `switch`, checkbox, button }
-struct _ToggleStyleKey: EnvironmentKey { static let defaultValue = _ToggleAppearance.automatic }
-extension EnvironmentValues {
-  internal var _toggleStyle: _ToggleAppearance {
-    get { return self[_ToggleStyleKey.self] }
-    set { self[_ToggleStyleKey.self] = newValue }
-  }
-}
-public protocol ToggleStyle {}
-public struct SwitchToggleStyle: ToggleStyle { public init() {} }
-public struct CheckboxToggleStyle: ToggleStyle { public init() {} }
-public struct ButtonToggleStyle: ToggleStyle { public init() {} }
-public struct DefaultToggleStyle: ToggleStyle { public init() {} }
-extension ToggleStyle where Self == SwitchToggleStyle { public static var `switch`: SwitchToggleStyle { return .init() } }
-extension ToggleStyle where Self == CheckboxToggleStyle { public static var checkbox: CheckboxToggleStyle { return .init() } }
-extension ToggleStyle where Self == ButtonToggleStyle { public static var button: ButtonToggleStyle { return .init() } }
-extension ToggleStyle where Self == DefaultToggleStyle { public static var automatic: DefaultToggleStyle { return .init() } }
-extension View {
-  public func toggleStyle<S: ToggleStyle>(_ style: S) -> some View {
-    let a: _ToggleAppearance = style is SwitchToggleStyle ? .switch : style is ButtonToggleStyle ? .button
-      : style is CheckboxToggleStyle ? .checkbox : .automatic
-    return environment(\._toggleStyle, a)
-  }
-}
-
 public struct Slider<Label: View, ValueLabel: View>: View {
   let fraction: Double
   let set: (Double) -> Void
@@ -233,7 +220,7 @@ internal final class _SliderNode: _ControlNode {
     let track = CGRect(_x: frame._minX, y: frame._minY + 8, width: frame._width, height: 4)
     _Paint(r: 0.8, g: 0.8, b: 0.8, a: 1).fill(CGPathCreateWithRoundedRect(track, 2, 2, nil), in: context)
     let done = CGRect(_x: frame._minX, y: frame._minY + 8, width: frame._width * CGFloat(fraction), height: 4)
-    Color.accentColor.resolve(in: environment).paint.fill(CGPathCreateWithRoundedRect(done, 2, 2, nil), in: context)
+    (environment.tintColor ?? .accentColor).resolve(in: environment).paint.fill(CGPathCreateWithRoundedRect(done, 2, 2, nil), in: context)
     let knob = CGRect(_x: frame._minX + frame._width * CGFloat(fraction) - 8, y: frame._minY + 2, width: 16, height: 16)
     _Paint(r: 1, g: 1, b: 1, a: 1).fill(CGPathCreateWithEllipseInRect(knob, nil), in: context)
     _Paint(r: 0, g: 0, b: 0, a: 0.25).stroke(CGPathCreateWithEllipseInRect(knob, nil), in: context, width: 1)

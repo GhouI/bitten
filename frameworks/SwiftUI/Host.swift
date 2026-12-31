@@ -1014,7 +1014,10 @@ open class _HostingViewBase: NSView {
     } else if !_dragging && !_dragTried {
       // Nothing under the press follows the pointer itself: it may be draggable.
       _dragTried = true
-      if _beginDrag(at: _pressPoint, event: event) { _pressed = nil } else if let row = _movableRow(_layout(), at: _pressPoint) {
+      if _beginDrag(at: _pressPoint, event: event) {
+        _pressed?.released()
+        _pressed = nil
+      } else if let row = _movableRow(_layout(), at: _pressPoint) {
         row.isMoving = true
         _pressed = row
         _dragging = row.drag(from: _pressPoint, to: p, ended: false)
@@ -1043,9 +1046,11 @@ open class _HostingViewBase: NSView {
         if let hit = root.hit(p), hit === pressed || (_pressedPath != nil && _path(of: hit, in: root) == _pressedPath) {
           hit.press(at: p)
           hit.tap()
+          hit.released()
         }
       }
     }
+    _pressed?.released()
     _pressed = nil
     _pressedPath = nil
     _dragging = false

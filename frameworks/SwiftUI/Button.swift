@@ -117,10 +117,17 @@ public struct Button<Label: View>: View {
         inner.environment._buttonStyle = .bordered
         let action = b.action
         let label = b.label
+        let press = inputs.base.context.store(inputs.base.path + "#press") { _PressState() }
         let body = custom.make({ _makeLabelNode(label, inputs: $0.named("label")) }, b.role,
-                               { MainActor.assumeIsolated { action() } }, inner)
+                               { MainActor.assumeIsolated { action() } }, inner, isPressed: press.isPressed)
         if custom.primitive { return _ViewOutputs(body) }
         let node = _ButtonNode(label: body, action: b.action, style: .plain, environment: inputs.environment)
+        let context = inputs.base.context
+        node.pressChanged = { [weak context] down in
+          if press.isPressed == down { return }
+          press.isPressed = down
+          context?.invalidate()
+        }
         node.role = b.role
         return _ViewOutputs(node)
       }
@@ -172,8 +179,8 @@ internal struct _CustomButtonStyle: Equatable {
   let primitive: Bool
   let box: _AnyButtonStyleBox
   func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
-            _ inputs: _ViewInputs) -> _ViewNode {
-    return box.make(label, role, action, inputs)
+            _ inputs: _ViewInputs, isPressed: Bool) -> _ViewNode {
+    return box.make(label, role, action, inputs, isPressed: isPressed)
   }
   /// The same style: of one type, equal or with identical bytes (a style
   /// set again by a rebuild leaves the environment unchanged).
@@ -183,7 +190,7 @@ internal struct _CustomButtonStyle: Equatable {
 }
 internal class _AnyButtonStyleBox {
   func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
-            _ inputs: _ViewInputs) -> _ViewNode { fatalError("abstract") }
+            _ inputs: _ViewInputs, isPressed: Bool) -> _ViewNode { fatalError("abstract") }
   func isEqual(to other: _AnyButtonStyleBox) -> Bool { return false }
 }
 /// A program's ButtonStyle: it draws the button around its label; taps
@@ -192,8 +199,8 @@ internal final class _ButtonStyleBox<S: ButtonStyle>: _AnyButtonStyleBox {
   let style: S
   init(_ style: S) { self.style = style }
   override func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
-                     _ inputs: _ViewInputs) -> _ViewNode {
-    let configuration = ButtonStyleConfiguration(role: role, label: .init(make: label), isPressed: false)
+                     _ inputs: _ViewInputs, isPressed: Bool) -> _ViewNode {
+    let configuration = ButtonStyleConfiguration(role: role, label: .init(make: label), isPressed: isPressed)
     // The style's own @Environment and @State properties, as for views.
     var installed = style
     _installDynamicProperties(&installed, inputs: inputs)
@@ -212,7 +219,7 @@ internal final class _PrimitiveButtonStyleBox<S: PrimitiveButtonStyle>: _AnyButt
   let style: S
   init(_ style: S) { self.style = style }
   override func make(_ label: @escaping (_ViewInputs) -> _ViewNode, _ role: ButtonRole?, _ action: @escaping () -> Void,
-                     _ inputs: _ViewInputs) -> _ViewNode {
+                     _ inputs: _ViewInputs, isPressed: Bool) -> _ViewNode {
     let configuration = PrimitiveButtonStyleConfiguration(role: role, label: .init(make: label), action: action)
     var installed = style
     _installDynamicProperties(&installed, inputs: inputs)
@@ -250,7 +257,13 @@ extension EnvironmentValues {
   }
 }
 
+private final class _PressState: _PrunableState { var isPressed = false }
+
 internal final class _ButtonNode: _ViewNode {
+  /// The mouse went down on it (true) or up.
+  var pressChanged: ((Bool) -> Void)?
+  override func press(at point: CGPoint) { pressChanged?(true) }
+  override func released() { pressChanged?(false) }
   let action: () -> Void
   var role: ButtonRole?
   /// A Menu's items: in a menu built from views, it is a submenu.

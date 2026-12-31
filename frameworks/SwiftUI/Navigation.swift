@@ -211,16 +211,15 @@ public struct SecureField<Label: View>: View {
   let text: Binding<String>
   let label: Label
   let prompt: String
+  var commit: (() -> Void)?
   public typealias Body = Never
   public var body: Never { return fatalError("SecureField has no body") }
   nonisolated public static func _makeView(view: _GraphValue<SecureField>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
-    let state = inputs.base.context.store(inputs.base.path + "#field") { _TextFieldState() }
-    let node = _TextFieldNode(text: v.text, prompt: v.prompt, font: inputs.environment.font ?? .body,
-                              focus: inputs.environment._focus, state: state, environment: inputs.environment)
-    node.secure = true
-    node.onSubmit = inputs.environment._onSubmit
-    return _ViewOutputs(node)
+    var field = TextField(source: .text(v.text), label: v.label, prompt: v.prompt)
+    field.commit = v.commit
+    field.secure = true
+    return _makeTextField(field, inputs)
   }
 }
 extension SecureField where Label == Text {
@@ -247,11 +246,22 @@ extension SecureField where Label == Text {
     self.prompt = prompt?._string ?? String(title)
   }
 }
+extension SecureField where Label == Text {
+  public init(_ titleKey: LocalizedStringKey, text: Binding<String>, onCommit: @escaping () -> Void) {
+    self.init(titleKey, text: text)
+    commit = onCommit
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol>(_ title: S, text: Binding<String>, onCommit: @escaping () -> Void) {
+    self.init(title, text: text)
+    commit = onCommit
+  }
+}
 extension SecureField {
   public init(text: Binding<String>, prompt: Text? = nil, @ViewBuilder label: () -> Label) {
     self.text = text
     self.label = label()
-    self.prompt = prompt?._string ?? ""
+    self.prompt = prompt?._string ?? (self.label as? Text)?._string ?? ""
   }
 }
 
@@ -296,7 +306,11 @@ public struct DisclosureGroup<Label: View, Content: View>: View {
   }
   public var body: some View {
     let expanded = external ?? $own
-    return VStack(alignment: .leading, spacing: 4) {
+    let content = self.content
+    return _Styled(configuration: DisclosureGroupStyleConfiguration(label: .init(make: _part(label)),
+                                                                     content: .init(make: { _makeNode(content(), inputs: $0) }),
+                                                                     isExpanded: expanded),
+                   usual: VStack(alignment: .leading, spacing: 4) {
       Button(action: { expanded.wrappedValue.toggle() }) {
         HStack(spacing: 4) {
           Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right").font(.caption)
@@ -304,7 +318,7 @@ public struct DisclosureGroup<Label: View, Content: View>: View {
         }
       }.buttonStyle(.plain)
       if expanded.wrappedValue { content().padding(.leading, 16) }
-    }
+    })
   }
 }
 extension DisclosureGroup where Label == Text {
