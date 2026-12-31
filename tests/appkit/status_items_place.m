@@ -21,6 +21,22 @@ int main(void) {
             NSStatusItem *two = [NSStatusBar.systemStatusBar statusItemWithLength:40];
             check(one);
             check(two);
+            // Dimmed, but still working.
+            NSStatusBarButton *button = one.button;
+            CHECK(!button.appearsDisabled);
+            NSBitmapImageRep *before = [button bitmapImageRepForCachingDisplayInRect:button.bounds];
+            [button cacheDisplayInRect:button.bounds toBitmapImageRep:before];
+            button.appearsDisabled = YES;
+            CHECK(button.appearsDisabled && button.isEnabled);
+            NSBitmapImageRep *after = [button bitmapImageRepForCachingDisplayInRect:button.bounds];
+            [button cacheDisplayInRect:button.bounds toBitmapImageRep:after];
+            CGFloat most[2] = {0, 0};
+            for (NSInteger y = 0; y < before.pixelsHigh; y++)
+                for (NSInteger x = 0; x < before.pixelsWide; x++) {
+                    most[0] = MAX(most[0], [before colorAtX:x y:y].alphaComponent);
+                    most[1] = MAX(most[1], [after colorAtX:x y:y].alphaComponent);
+                }
+            CHECK(most[0] > 0.7 && most[1] > 0.1 && most[1] < most[0] / 2);
             puts("status items: ok");
             exit(0);
         });

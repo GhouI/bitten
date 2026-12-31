@@ -94,8 +94,9 @@ static CGFloat statusWidth(NSStatusItem *status, CGFloat h) {
     if (status.length > 0) return status.length;
     if (status.length != NSVariableStatusItemLength) return h;
     NSStatusBarButton *button = status.button;
-    CGFloat text = [button.title sizeWithAttributes:@{NSFontAttributeName: button.font ?: font(NO)}].width;
-    return MAX(h, ceil(text + (button.image ? 20 : 0)) + 12);
+    CGFloat text = button.imagePosition == NSImageOnly ? 0 : button.attributedTitle.size.width;
+    CGFloat image = button.image && button.imagePosition != NSNoImage ? button.image.size.width : 0;
+    return MAX(h, ceil(text + image + (text && image ? 4 : 0)) + 12);
 }
 
 @implementation BNMenuBarView {

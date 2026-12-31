@@ -21,6 +21,10 @@
     [super setTitle:title];
     [_bn_item.statusBar _bn_layout];
 }
+- (void)setAttributedTitle:(NSAttributedString *)title {
+    [super setAttributedTitle:title];
+    [_bn_item.statusBar _bn_layout];
+}
 - (void)setImage:(NSImage *)image {
     [super setImage:image];
     [_bn_item.statusBar _bn_layout];
@@ -29,7 +33,25 @@
     [super addSubview:view];
     [_bn_item.statusBar _bn_layout];
 }
+- (void)setAppearsDisabled:(BOOL)disabled {
+    if (_appearsDisabled == disabled) return;
+    _appearsDisabled = disabled;
+    self.needsDisplay = YES;
+}
 - (void)drawRect:(NSRect)dirtyRect {
+    if (!_appearsDisabled) {
+        [self _bn_drawContents:dirtyRect];
+        return;
+    }
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    CGContextSetAlpha(c, 0.35);
+    CGContextBeginTransparencyLayer(c, NULL);
+    [self _bn_drawContents:dirtyRect];
+    CGContextEndTransparencyLayer(c);
+    CGContextRestoreGState(c);
+}
+- (void)_bn_drawContents:(NSRect)dirtyRect {
     BOOL hasSub = self.subviews.count > 0;
     BOOL hasImg = self.image && self.image.size.width > 1 && self.image.size.height > 1 && self.image.representations.count > 0;
     BOOL hasTitle = self.title.length > 0;

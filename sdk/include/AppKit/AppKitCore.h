@@ -43,6 +43,7 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
     NSViewLayerContentsPlacementBottom = 8, NSViewLayerContentsPlacementBottomLeft = 9,
     NSViewLayerContentsPlacementLeft = 10, NSViewLayerContentsPlacementTopLeft = 11
 };
+@class NSBitmapImageRep;
 @interface NSView : NSResponder {
 @protected
     NSRect _frame;
@@ -98,6 +99,8 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (NSPoint)convertPoint:(NSPoint)point fromView:(nullable NSView *)view;
 - (NSPoint)convertPoint:(NSPoint)point toView:(nullable NSView *)view;
 - (nullable NSView *)hitTest:(NSPoint)point;
+- (nullable NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
+- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(NSBitmapImageRep *)bitmapImageRep;
 @end
 
 @interface NSView (BittenKeyView)
@@ -2724,6 +2727,7 @@ static const CGFloat NSVariableStatusItemLength = -1;
 static const CGFloat NSSquareStatusItemLength = -2;
 @class NSStatusBar;
 @interface NSStatusBarButton : NSButton
+@property BOOL appearsDisabled;
 @end
 @interface NSStatusItem : NSObject
 @property (readonly, weak) NSStatusBar *statusBar;
