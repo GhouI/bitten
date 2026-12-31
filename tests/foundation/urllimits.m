@@ -86,6 +86,25 @@ static void sharedWorkRuns(void) {
     CHECK(dispatch_semaphore_wait(ran, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0);
 }
 
+/* Answers after a moment, on a thread of its own. */
+@interface SlowAnswer : NSURLProtocol
+@end
+@implementation SlowAnswer
++ (BOOL)canInitWithRequest:(NSURLRequest *)r { return [r.URL.scheme isEqual:@"slow"]; }
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)r { return r; }
+- (void)startLoading {
+    [NSThread detachNewThreadWithBlock:^{
+        usleep(100000);
+        [self.client URLProtocol:self didReceiveResponse:[[NSURLResponse alloc] initWithURL:self.request.URL MIMEType:nil
+                                                             expectedContentLength:4 textEncodingName:nil]
+              cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+        [self.client URLProtocol:self didLoadData:[@"slow" dataUsingEncoding:NSUTF8StringEncoding]];
+        [self.client URLProtocolDidFinishLoading:self];
+    }];
+}
+- (void)stopLoading {}
+@end
+
 int main(void) {
     NSTask *server = [NSTask new];
     server.executableURL = [NSURL fileURLWithPath:@"/usr/bin/python3"];
@@ -168,6 +187,49 @@ int main(void) {
         [all wait:31];
         for (NSString *l in all.lines) CHECK([l isEqual:@"a -999"]);
         waitForHeld(0);
+    }
+
+    /* times too long to count mean no limit */
+    for (NSNumber *never in @[@1e8, @1e10, @1e15, @(__DBL_MAX__), @(__builtin_inf())]) {
+        NSURLSessionConfiguration *c = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        c.HTTPMaximumConnectionsPerHost = 1;
+        c.timeoutIntervalForResource = c.timeoutIntervalForRequest = never.doubleValue;
+        c.protocolClasses = @[SlowAnswer.class];
+        NSURLSession *s = [NSURLSession sessionWithConfiguration:c];
+        Outcomes *o = [Outcomes new];
+        [[o task:@"holder" in:s path:@"/hold"] resume];
+        waitForHeld(1);
+        [[o task:@"next" in:s path:@"/hello"] resume];
+        [[o task:@"moved" in:s path:@"/other-host"] resume];
+        NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"slow://a/b"]];
+        r.timeoutInterval = never.doubleValue;
+        [[s dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *resp, NSError *err) {
+            @synchronized(o) { [o.lines addObject:err ? @"protocol failed" : text(d)]; }
+            dispatch_semaphore_signal(o.ended);
+        }] resume];
+        [o wait:1];
+        CHECK([o.lines isEqual:@[@"slow"]]);
+        usleep(100000);
+        CHECK(o.count == 1);
+        ask(@"/release");
+        [o wait:3];
+        CHECK([o.lines isEqual:(@[@"slow", @"holder held", @"next hello world", @"moved hello world"])]);
+
+        NSString *ws = [base stringByReplacingOccurrencesOfString:@"http:" withString:@"ws:"];
+        NSMutableURLRequest *open = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[ws stringByAppendingString:@"/ws"]]];
+        open.timeoutInterval = never.doubleValue;
+        NSURLSessionWebSocketTask *socket = [s webSocketTaskWithRequest:open];
+        [socket receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *m, NSError *err) {
+            if ([m.string isEqual:@"welcome"]) dispatch_semaphore_signal(o.ended);
+        }];
+        [socket resume];
+        [o wait:1];
+
+        NSURLSessionTask *parked = [o task:@"parked" in:s path:@"/hello"];
+        parked.earliestBeginDate = [NSDate dateWithTimeIntervalSinceNow:never.doubleValue];
+        [parked resume];
+        usleep(200000);
+        CHECK(o.count == 4 && parked.state == NSURLSessionTaskStateRunning);
     }
 
     /* a redirect to another host waits for one of that host's connections,

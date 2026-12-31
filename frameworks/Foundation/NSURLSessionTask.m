@@ -202,7 +202,7 @@ int BNOnOwnThread(void (^block)(void)) {
     NSURLSession *s = _sessionWhileRunning;
     dispatch_block_t go = ^{ [s _bn_start:^{ [self _bn_begin]; }]; };
     if (delay > 0)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_global_queue(0, 0), go);
+        dispatch_after(BNTimeAfter(delay), dispatch_get_global_queue(0, 0), go);
     else
         go();
 }

@@ -114,8 +114,7 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
                     __weak NSURLSession *session = self;
                     __weak NSURLSessionTask *late = task;
                     w->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(0, 0));
-                    dispatch_source_set_timer(w->timer, dispatch_time(DISPATCH_TIME_NOW,
-                                                  (int64_t)(MAX(task->_deadline.timeIntervalSinceNow, 0) * NSEC_PER_SEC)),
+                    dispatch_source_set_timer(w->timer, BNTimeAfter(task->_deadline.timeIntervalSinceNow),
                                               DISPATCH_TIME_FOREVER, 0);
                     dispatch_source_set_event_handler(w->timer, ^{
                         NSURLSessionTask *t = late;

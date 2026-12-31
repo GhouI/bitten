@@ -393,7 +393,7 @@ NSString *BNDefaultUserAgent(void) {
 - (void)_bn_beginTransfer {
     NSURLSession *s = _sessionWhileRunning;
     double whole = s->_configuration.timeoutIntervalForResource;
-    if (whole > 0) _deadline = [NSDate dateWithTimeIntervalSinceNow:whole];
+    if (whole > 0 && whole < BNNever) _deadline = [NSDate dateWithTimeIntervalSinceNow:whole];
     _protocol = BNProtocolClassFor(s, self);
     NSString *host = [self _bn_host];
     if (!host) {

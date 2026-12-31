@@ -17,6 +17,14 @@ NSError *BNURLError(NSInteger code, NSURL *url, NSString *detail);
 NSURLSessionTaskTransactionMetrics *BNTransactionMetrics(NSURLRequest *req, NSURLResponse *resp, NSDate *start, const bn_http_result *r); /* NSURLSessionTask.m */
 NSString *BNDefaultUserAgent(void); /* NSURLSessionDataTask.m */
 
+/* Programs give infinity or distantFuture for "no limit": times of a century
+ * or more never come, and nanoseconds could not count them. */
+static const NSTimeInterval BNNever = 3e9;
+static inline dispatch_time_t BNTimeAfter(NSTimeInterval seconds) {
+    if (!(seconds < BNNever)) return DISPATCH_TIME_FOREVER;
+    return dispatch_time(DISPATCH_TIME_NOW, seconds > 0 ? (int64_t)(seconds * NSEC_PER_SEC) : 0);
+}
+
 @interface NSURLSession () {
 @public
     NSURLSessionConfiguration *_configuration;

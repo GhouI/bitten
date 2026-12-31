@@ -8,6 +8,7 @@
  * libcurl's headers are not needed: the few functions are looked up by
  * name and the option and info numbers, which are part of libcurl's stable
  * ABI, are written out below. */
+#include <limits.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <poll.h>
@@ -235,6 +236,9 @@ static long ssl_version_option(uint16_t min, uint16_t max) {
     return v;
 }
 
+/* Seconds as libcurl's milliseconds, which are an int at most. */
+static long to_ms(double seconds) { return seconds < INT_MAX / 1000 ? (long)(seconds * 1000) : INT_MAX; }
+
 /* Options shared by transfers and WebSocket connections. */
 static struct curl_slist *common_setup(CURL *c, const bn_http_request *req, char *errbuf) {
     C.setopt(c, OPT_URL, req->url);
@@ -242,7 +246,7 @@ static struct curl_slist *common_setup(CURL *c, const bn_http_request *req, char
     C.setopt(c, OPT_ERRORBUFFER, errbuf);
     C.setopt(c, OPT_FOLLOWLOCATION, 0L);
     C.setopt(c, OPT_HTTP_VERSION, 4L); /* HTTP/2 over TLS, else 1.1 */
-    if (req->timeout > 0) C.setopt(c, OPT_CONNECTTIMEOUT_MS, (long)(req->timeout * 1000));
+    if (req->timeout > 0) C.setopt(c, OPT_CONNECTTIMEOUT_MS, to_ms(req->timeout));
     if (req->tls_min || req->tls_max) C.setopt(c, OPT_SSLVERSION, ssl_version_option(req->tls_min, req->tls_max));
     struct curl_slist *list = NULL;
     for (int i = 0; i < req->nheaders; i++) list = C.slist_append(list, req->headers[i]);
@@ -305,9 +309,11 @@ int bitten_http_perform(const bn_http_request *req, const bn_http_callbacks *cb,
     if (req->decode && !has_encoding) C.setopt(c, OPT_ACCEPT_ENCODING, "");
     if (req->timeout > 0) {
         C.setopt(c, OPT_LOW_SPEED_LIMIT, 1L);
-        C.setopt(c, OPT_LOW_SPEED_TIME, (long)(req->timeout + 0.999));
+        C.setopt(c, OPT_LOW_SPEED_TIME, to_ms(req->timeout + 0.999) / 1000);
     }
-    if (req->resource_timeout > 0) C.setopt(c, OPT_TIMEOUT_MS, (long)(req->resource_timeout * 1000));
+    /* none for more than libcurl can count, rather than a shorter one */
+    if (req->resource_timeout > 0 && to_ms(req->resource_timeout) < INT_MAX)
+        C.setopt(c, OPT_TIMEOUT_MS, to_ms(req->resource_timeout));
     C.setopt(c, OPT_HEADERFUNCTION, on_header);
     C.setopt(c, OPT_SUPPRESS_CONNECT_HEADERS, 1L); /* a proxy's answer is not the server's */
     C.setopt(c, OPT_HEADERDATA, &x);
