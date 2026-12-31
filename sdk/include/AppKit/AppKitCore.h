@@ -3088,6 +3088,12 @@ typedef NS_ENUM(NSInteger, NSColorType) { NSColorTypeComponentBased = 0, NSColor
 - (void)performActionForItem:(id)item;
 - (void)showAllHelpTopicsForSearchString:(NSString *)searchString;
 @end
+APPKIT_EXTERN BOOL NSPerformService(NSString *itemName, NSPasteboard *_Nullable pboard);
+APPKIT_EXTERN void NSUpdateDynamicServices(void);
+APPKIT_EXTERN void NSRegisterServicesProvider(id _Nullable provider, NSString *name);
+APPKIT_EXTERN void NSUnregisterServicesProvider(NSString *name);
+APPKIT_EXTERN NSInteger NSSetShowsServicesMenuItem(NSString *itemName, BOOL enabled);
+APPKIT_EXTERN BOOL NSShowsServicesMenuItem(NSString *itemName);
 @interface NSApplication (BittenServices)
 - (void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
 - (void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
