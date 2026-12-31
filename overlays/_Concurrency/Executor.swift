@@ -46,6 +46,8 @@ public protocol SerialExecutor: Executor {
   func asUnownedSerialExecutor() -> UnownedSerialExecutor
   func isSameExclusiveExecutionContext(other: Self) -> Bool
   func checkIsolated()
+  /// Whether the caller runs on this executor; nil when it can't tell.
+  func isIsolatingCurrentContext() -> Bool?
 }
 
 public protocol TaskExecutor: Executor {
@@ -79,6 +81,7 @@ extension SerialExecutor {
   public func checkIsolated() {
     _bitten_concurrencyFailure(_isolationFailureMessage)
   }
+  public func isIsolatingCurrentContext() -> Bool? { return nil }
 }
 
 extension TaskExecutor {
@@ -194,6 +197,15 @@ internal func _bitten_genericExecutor() -> Builtin.Executor
 @_silgen_name("_task_serialExecutor_checkIsolated")
 @usableFromInline internal func _task_serialExecutor_checkIsolated<E: SerialExecutor>(executor: E) {
   executor.checkIsolated()
+}
+
+@_silgen_name("_task_serialExecutor_isIsolatingCurrentContext")
+@usableFromInline internal func _task_serialExecutor_isIsolatingCurrentContext<E: SerialExecutor>(executor: E) -> Int8 {
+  switch executor.isIsolatingCurrentContext() {
+  case nil: return -1
+  case false?: return 0
+  case true?: return 1
+  }
 }
 
 @_silgen_name("_task_serialExecutor_isSameExclusiveExecutionContext")
@@ -438,15 +450,60 @@ extension MainActor {
   }
 }
 
-extension Actor {
-  @_alwaysEmitIntoClient
-  public nonisolated func preconditionIsolated(file: StaticString = #fileID, line: UInt = #line) {
-    _taskCheckIsolated(self.unownedExecutor.executor)
+extension SerialExecutor {
+  public func preconditionIsolated(_ message: @autoclosure () -> String = String(),
+                                   file: StaticString = #fileID, line: UInt = #line) {
+    precondition(_taskIsCurrentExecutor(self.asUnownedSerialExecutor().executor),
+                 "Incorrect actor executor assumption; Expected '\(self)' executor. \(message())", file: file, line: line)
   }
-
+  public func assertIsolated(_ message: @autoclosure () -> String = String(),
+                             file: StaticString = #fileID, line: UInt = #line) {
+    guard _isDebugAssertConfiguration(), !_taskIsCurrentExecutor(self.asUnownedSerialExecutor().executor) else { return }
+    assertionFailure("Incorrect actor executor assumption; Expected '\(self)' executor. \(message())", file: file, line: line)
+  }
+}
+extension Actor {
+  public nonisolated func preconditionIsolated(_ message: @autoclosure () -> String = String(),
+                                   file: StaticString = #fileID, line: UInt = #line) {
+    precondition(_taskIsCurrentExecutor(self.unownedExecutor.executor),
+                 "Incorrect actor executor assumption; Expected '\(self.unownedExecutor)' executor. \(message())", file: file, line: line)
+  }
+  public nonisolated func assertIsolated(_ message: @autoclosure () -> String = String(),
+                             file: StaticString = #fileID, line: UInt = #line) {
+    guard _isDebugAssertConfiguration(), !_taskIsCurrentExecutor(self.unownedExecutor.executor) else { return }
+    assertionFailure("Incorrect actor executor assumption; Expected '\(self.unownedExecutor)' executor. \(message())", file: file, line: line)
+  }
+}
+extension GlobalActor {
+  public static func preconditionIsolated(_ message: @autoclosure () -> String = String(),
+                                          file: StaticString = #fileID, line: UInt = #line) {
+    Self.shared.preconditionIsolated(message(), file: file, line: line)
+  }
+  public static func assertIsolated(_ message: @autoclosure () -> String = String(),
+                                    file: StaticString = #fileID, line: UInt = #line) {
+    Self.shared.assertIsolated(message(), file: file, line: line)
+  }
+}
+extension Actor {
+  /// Runs `operation` as if on this actor, which the caller must be on.
   @_alwaysEmitIntoClient
-  public nonisolated func assertIsolated(file: StaticString = #fileID, line: UInt = #line) {
-    _taskCheckIsolated(self.unownedExecutor.executor)
+  @_unavailableFromAsync(message: "express the closure as an explicit function declared on the specified 'actor' instead")
+  public nonisolated func assumeIsolated<T: Sendable>(_ operation: (isolated Self) throws -> T,
+                                                      file: StaticString = #fileID, line: UInt = #line) rethrows -> T {
+    typealias YesActor = (isolated Self) throws -> T
+    typealias NoActor = (Self) throws -> T
+    guard _taskIsCurrentExecutor(self.unownedExecutor.executor) else {
+      fatalError("Incorrect actor executor assumption; Expected same executor as \(self).", file: file, line: line)
+    }
+    return try withoutActuallyEscaping(operation) { (_ fn: @escaping YesActor) throws -> T in
+      return try unsafeBitCast(fn, to: NoActor.self)(self)
+    }
+  }
+  @usableFromInline
+  @_silgen_name("$sScAsE14assumeIsolated_4file4lineqd__qd__xYiKXE_s12StaticStringVSutKlF")
+  internal nonisolated func _assumeIsolated<T: Sendable>(_ operation: (isolated Self) throws -> T,
+                                                         _ file: StaticString, _ line: UInt) rethrows -> T {
+    return try assumeIsolated(operation, file: file, line: line)
   }
 }
 

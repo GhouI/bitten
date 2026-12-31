@@ -66,7 +66,6 @@ extension Unicode.Scalar.Properties {
   public var isEmojiPresentation: Bool { return _has(_UnicodeBinaryProperty.emojiPresentation) }
   public var isCased: Bool { return _has(_UnicodeBinaryProperty.cased) }
   public var isMath: Bool { return _has(_UnicodeBinaryProperty.math) }
-  public var isDash: Bool { return _cat == 12 }
   public var isASCIIHexDigit: Bool {
     let v = _value
     return (v >= 48 && v <= 57) || (v >= 65 && v <= 70) || (v >= 97 && v <= 102)
@@ -81,6 +80,12 @@ extension Unicode.Scalar.Properties {
     return (v >= 0xFDD0 && v <= 0xFDEF) || (v & 0xFFFE) == 0xFFFE
   }
   public var isEmojiModifier: Bool { return _value >= 0x1F3FB && _value <= 0x1F3FF }
+  public var isEmojiModifierBase: Bool { return _unicodeTables.ages.lookup(_value) & 0x1000 != 0 }
+  /// The version of Unicode the scalar came with; nil when unassigned.
+  public var age: Unicode.Version? {
+    let v = Int(_unicodeTables.ages.lookup(_value) & 0xFFF)
+    return v == 0 ? nil : (major: v >> 4, minor: v & 15)
+  }
   public var changesWhenLowercased: Bool { return lowercaseMapping != String(_scalar) }
   public var changesWhenUppercased: Bool { return uppercaseMapping != String(_scalar) }
   public var changesWhenCaseMapped: Bool { return changesWhenLowercased || changesWhenUppercased }
@@ -114,6 +119,48 @@ extension Unicode.Scalar.Properties {
     _appendCaseMapped(_value, upper: true, to: &out)
     return out
   }
+}
+
+/// The rarer yes-or-no properties, one bit each (tools/gen-unicode.py, RARE).
+extension Unicode.Scalar.Properties {
+  internal func _hasRare(_ bit: UInt32) -> Bool { return (_unicodeTables.rareProperties.lookup(_value) &>> bit) & 1 != 0 }
+
+  public var isBidiControl: Bool { return _hasRare(0) }
+  public var isDefaultIgnorableCodePoint: Bool { return _hasRare(1) }
+  public var isDeprecated: Bool { return _hasRare(2) }
+  public var isDiacritic: Bool { return _hasRare(3) }
+  public var isExtender: Bool { return _hasRare(4) }
+  public var isFullCompositionExclusion: Bool { return _hasRare(5) }
+  public var isGraphemeBase: Bool { return _hasRare(6) }
+  public var isGraphemeExtend: Bool { return _hasRare(7) }
+  public var isIDContinue: Bool { return _hasRare(8) }
+  public var isIDStart: Bool { return _hasRare(9) }
+  public var isIdeographic: Bool { return _hasRare(10) }
+  public var isIDSBinaryOperator: Bool { return _hasRare(11) }
+  public var isIDSTrinaryOperator: Bool { return _hasRare(12) }
+  public var isJoinControl: Bool { return _hasRare(13) }
+  public var isLogicalOrderException: Bool { return _hasRare(14) }
+  public var isPatternSyntax: Bool { return _hasRare(15) }
+  public var isPatternWhitespace: Bool { return _hasRare(16) }
+  public var isQuotationMark: Bool { return _hasRare(17) }
+  public var isRadical: Bool { return _hasRare(18) }
+  public var isSentenceTerminal: Bool { return _hasRare(19) }
+  public var isSoftDotted: Bool { return _hasRare(20) }
+  public var isTerminalPunctuation: Bool { return _hasRare(21) }
+  public var isUnifiedIdeograph: Bool { return _hasRare(22) }
+  public var isVariationSelector: Bool { return _hasRare(23) }
+  public var isXIDContinue: Bool { return _hasRare(24) }
+  public var isXIDStart: Bool { return _hasRare(25) }
+  public var isCaseIgnorable: Bool { return _hasRare(26) }
+  public var isDash: Bool { return _hasRare(27) }
+  public var changesWhenCaseFolded: Bool { return _hasRare(28) }
+  public var changesWhenTitlecased: Bool { return _hasRare(29) }
+  public var changesWhenNFKCCaseFolded: Bool { return _hasRare(30) }
+  public var isBidiMirrored: Bool { return _hasRare(31) }
+}
+
+extension Unicode {
+  public typealias Version = (major: Int, minor: Int)
 }
 
 // MARK: - Character

@@ -22,9 +22,10 @@ extension AsyncIteratorProtocol {
   }
 }
 
-extension AsyncIteratorProtocol where Failure == Never {
-  public mutating func next() async -> Element? {
-    return await next(isolation: nil)
+extension AsyncIteratorProtocol {
+  /// And the other way round: an iterator has one of the two.
+  public mutating func next() async throws(Failure) -> Element? {
+    return try await next(isolation: nil)
   }
 }
 

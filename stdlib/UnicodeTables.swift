@@ -24,27 +24,27 @@ internal struct _PackedReader {
 
 /// A property as runs: the value of `c` is the value of the last run
 /// starting at or before it.
-internal struct _RunTable {
+internal struct _RunTable<Value: FixedWidthInteger> {
   internal let starts: UnsafeMutablePointer<UInt32>
-  internal let values: UnsafeMutablePointer<UInt8>
+  internal let values: UnsafeMutablePointer<Value>
   internal let count: Int
 
   internal init(_ s: StaticString) {
     var r = _PackedReader(s)
     count = r.next()
     starts = UnsafeMutablePointer<UInt32>.allocate(capacity: count)
-    values = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
+    values = UnsafeMutablePointer<Value>.allocate(capacity: count)
     var start = 0
     var i = 0
     while i < count {
       start += r.next()
       starts[i] = UInt32(truncatingIfNeeded: start)
-      values[i] = UInt8(truncatingIfNeeded: r.next())
+      values[i] = Value(truncatingIfNeeded: r.next())
       i += 1
     }
   }
 
-  internal func lookup(_ c: UInt32) -> UInt8 {
+  internal func lookup(_ c: UInt32) -> Value {
     var lo = 0, hi = count  // invariant: starts[lo] <= c < starts[hi]
     while hi - lo > 1 {
       let mid = (lo + hi) &>> 1
@@ -132,16 +132,18 @@ internal struct _PairTable {
 }
 
 internal final class _UnicodeTables {
-  internal let grapheme = _RunTable(_ucdGrapheme)
-  internal let combiningClass = _RunTable(_ucdCombiningClass)
+  internal let grapheme = _RunTable<UInt8>(_ucdGrapheme)
+  internal let combiningClass = _RunTable<UInt8>(_ucdCombiningClass)
   internal let decomposition = _MapTable(_ucdDecomposition)
   internal let composition = _PairTable(_ucdComposition)
   internal let lowercase = _MapTable(_ucdLowercase)
   internal let uppercase = _MapTable(_ucdUppercase)
   internal let titlecase = _MapTable(_ucdTitlecase)
-  internal let generalCategory = _RunTable(_ucdGeneralCategory)
-  internal let binaryProperties = _RunTable(_ucdBinaryProperties)
-  internal let numeric = _RunTable(_ucdNumeric)
+  internal let generalCategory = _RunTable<UInt8>(_ucdGeneralCategory)
+  internal let binaryProperties = _RunTable<UInt8>(_ucdBinaryProperties)
+  internal let numeric = _RunTable<UInt8>(_ucdNumeric)
+  internal let rareProperties = _RunTable<UInt32>(_ucdRareProperties)
+  internal let ages = _RunTable<UInt16>(_ucdAges)
   internal init() {}
 }
 

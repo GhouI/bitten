@@ -45,6 +45,14 @@ static const char *ctx_name(const sw_context_descriptor *c) {
     }
 }
 
+/* "(extension in Module):", as Swift marks what an extension declared: only
+ * a constrained one, or one in another module than its type's, has a
+ * context of its own. */
+static void print_extension_mark(struct sbuf *b, const sw_context_descriptor *c) {
+    while (c && sw_ctx_kind(c->flags) != SW_CTX_MODULE) c = sw_ctx_parent(c);
+    if (c) sb_printf(b, "(extension in %s):", ctx_name(c));
+}
+
 /* "Module.Outer.Name". Extensions print as the type they extend; anonymous
  * contexts (private and local declarations) are left out. */
 void sw_print_ctx(struct sbuf *b, const sw_context_descriptor *c) {
@@ -61,6 +69,7 @@ void sw_print_ctx(struct sbuf *b, const sw_context_descriptor *c) {
         struct parser P;
         struct node *n = m ? sw_parse(&P, &ar, m, sw_mangled_name_length(m)) : NULL;
         if (n && n->kind == NK_BOUND) n = n->kids[0];
+        if (!b->key) print_extension_mark(b, sw_ctx_parent(c));
         if (n) sw_print_node(b, n);
         else sw_print_ctx(b, sw_ctx_parent(c));
         sw_arena_free(&ar);

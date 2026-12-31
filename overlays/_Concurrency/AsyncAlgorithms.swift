@@ -20,13 +20,13 @@ extension AsyncMapSequence: AsyncSequence {
   public struct Iterator: AsyncIteratorProtocol {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let transform: (Base.Element) async -> Transformed
-    @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async -> Transformed) { baseIterator = b; transform = t }
+    @usableFromInline init(_ b: Base.AsyncIterator, transform t: @escaping (Base.Element) async -> Transformed) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async rethrows -> Transformed? {
       guard let e = try await baseIterator.next() else { return nil }
       return await transform(e)
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform: transform) }
 }
 
 public struct AsyncThrowingMapSequence<Base: AsyncSequence, Transformed> {
@@ -44,13 +44,13 @@ extension AsyncThrowingMapSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let transform: (Base.Element) async throws -> Transformed
     @usableFromInline var finished = false
-    @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async throws -> Transformed) { baseIterator = b; transform = t }
+    @usableFromInline init(_ b: Base.AsyncIterator, transform t: @escaping (Base.Element) async throws -> Transformed) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async throws -> Transformed? {
       guard !finished, let e = try await baseIterator.next() else { return nil }
       do { return try await transform(e) } catch { finished = true; throw error }
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform: transform) }
 }
 
 // MARK: - filter
@@ -69,7 +69,7 @@ extension AsyncFilterSequence: AsyncSequence {
   public struct Iterator: AsyncIteratorProtocol {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let isIncluded: (Base.Element) async -> Bool
-    @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async -> Bool) { baseIterator = b; isIncluded = p }
+    @usableFromInline init(_ b: Base.AsyncIterator, isIncluded p: @escaping (Base.Element) async -> Bool) { baseIterator = b; isIncluded = p }
     @inlinable public mutating func next() async rethrows -> Base.Element? {
       while let e = try await baseIterator.next() {
         if await isIncluded(e) { return e }
@@ -77,7 +77,7 @@ extension AsyncFilterSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), isIncluded) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), isIncluded: isIncluded) }
 }
 
 public struct AsyncThrowingFilterSequence<Base: AsyncSequence> {
@@ -95,7 +95,7 @@ extension AsyncThrowingFilterSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let isIncluded: (Base.Element) async throws -> Bool
     @usableFromInline var finished = false
-    @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; isIncluded = p }
+    @usableFromInline init(_ b: Base.AsyncIterator, isIncluded p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; isIncluded = p }
     @inlinable public mutating func next() async throws -> Base.Element? {
       guard !finished else { return nil }
       while let e = try await baseIterator.next() {
@@ -105,7 +105,7 @@ extension AsyncThrowingFilterSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), isIncluded) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), isIncluded: isIncluded) }
 }
 
 // MARK: - compactMap
@@ -124,7 +124,7 @@ extension AsyncCompactMapSequence: AsyncSequence {
   public struct Iterator: AsyncIteratorProtocol {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let transform: (Base.Element) async -> ElementOfResult?
-    @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async -> ElementOfResult?) { baseIterator = b; transform = t }
+    @usableFromInline init(_ b: Base.AsyncIterator, transform t: @escaping (Base.Element) async -> ElementOfResult?) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async rethrows -> ElementOfResult? {
       while let e = try await baseIterator.next() {
         if let r = await transform(e) { return r }
@@ -132,7 +132,7 @@ extension AsyncCompactMapSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform: transform) }
 }
 
 public struct AsyncThrowingCompactMapSequence<Base: AsyncSequence, ElementOfResult> {
@@ -150,7 +150,7 @@ extension AsyncThrowingCompactMapSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let transform: (Base.Element) async throws -> ElementOfResult?
     @usableFromInline var finished = false
-    @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async throws -> ElementOfResult?) { baseIterator = b; transform = t }
+    @usableFromInline init(_ b: Base.AsyncIterator, transform t: @escaping (Base.Element) async throws -> ElementOfResult?) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async throws -> ElementOfResult? {
       guard !finished else { return nil }
       while let e = try await baseIterator.next() {
@@ -160,7 +160,7 @@ extension AsyncThrowingCompactMapSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform: transform) }
 }
 
 // MARK: - flatMap
@@ -180,7 +180,7 @@ extension AsyncFlatMapSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let transform: (Base.Element) async -> SegmentOfResult
     @usableFromInline var current: SegmentOfResult.AsyncIterator?
-    @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async -> SegmentOfResult) { baseIterator = b; transform = t }
+    @usableFromInline init(_ b: Base.AsyncIterator, transform t: @escaping (Base.Element) async -> SegmentOfResult) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async throws -> SegmentOfResult.Element? {
       while true {
         if var it = current {
@@ -192,7 +192,7 @@ extension AsyncFlatMapSequence: AsyncSequence {
       }
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform: transform) }
 }
 
 public struct AsyncThrowingFlatMapSequence<Base: AsyncSequence, SegmentOfResult: AsyncSequence> {
@@ -211,7 +211,7 @@ extension AsyncThrowingFlatMapSequence: AsyncSequence {
     @usableFromInline let transform: (Base.Element) async throws -> SegmentOfResult
     @usableFromInline var current: SegmentOfResult.AsyncIterator?
     @usableFromInline var finished = false
-    @usableFromInline init(_ b: Base.AsyncIterator, _ t: @escaping (Base.Element) async throws -> SegmentOfResult) { baseIterator = b; transform = t }
+    @usableFromInline init(_ b: Base.AsyncIterator, transform t: @escaping (Base.Element) async throws -> SegmentOfResult) { baseIterator = b; transform = t }
     @inlinable public mutating func next() async throws -> SegmentOfResult.Element? {
       guard !finished else { return nil }
       while true {
@@ -228,7 +228,7 @@ extension AsyncThrowingFlatMapSequence: AsyncSequence {
       }
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), transform: transform) }
 }
 
 // MARK: - prefix
@@ -247,14 +247,14 @@ extension AsyncPrefixSequence: AsyncSequence {
   public struct Iterator: AsyncIteratorProtocol {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline var remaining: Int
-    @usableFromInline init(_ b: Base.AsyncIterator, _ n: Int) { baseIterator = b; remaining = n }
+    @usableFromInline init(_ b: Base.AsyncIterator, count n: Int) { baseIterator = b; remaining = n }
     @inlinable public mutating func next() async rethrows -> Base.Element? {
       guard remaining > 0 else { return nil }
       remaining -= 1
       return try await baseIterator.next()
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), count) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), count: count) }
 }
 
 public struct AsyncPrefixWhileSequence<Base: AsyncSequence> {
@@ -272,7 +272,7 @@ extension AsyncPrefixWhileSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let predicate: (Base.Element) async -> Bool
     @usableFromInline var done = false
-    @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async -> Bool) { baseIterator = b; predicate = p }
+    @usableFromInline init(_ b: Base.AsyncIterator, predicate p: @escaping (Base.Element) async -> Bool) { baseIterator = b; predicate = p }
     @inlinable public mutating func next() async rethrows -> Base.Element? {
       guard !done, let e = try await baseIterator.next() else { return nil }
       if await predicate(e) { return e }
@@ -280,7 +280,7 @@ extension AsyncPrefixWhileSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate: predicate) }
 }
 
 public struct AsyncThrowingPrefixWhileSequence<Base: AsyncSequence> {
@@ -298,7 +298,7 @@ extension AsyncThrowingPrefixWhileSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let predicate: (Base.Element) async throws -> Bool
     @usableFromInline var done = false
-    @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; predicate = p }
+    @usableFromInline init(_ b: Base.AsyncIterator, predicate p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; predicate = p }
     @inlinable public mutating func next() async throws -> Base.Element? {
       guard !done, let e = try await baseIterator.next() else { done = true; return nil }
       do {
@@ -308,7 +308,7 @@ extension AsyncThrowingPrefixWhileSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate: predicate) }
 }
 
 // MARK: - drop(while:)
@@ -328,7 +328,7 @@ extension AsyncDropWhileSequence: AsyncSequence {
     @usableFromInline var baseIterator: Base.AsyncIterator
     @usableFromInline let predicate: (Base.Element) async -> Bool
     @usableFromInline var dropping = true
-    @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async -> Bool) { baseIterator = b; predicate = p }
+    @usableFromInline init(_ b: Base.AsyncIterator, predicate p: @escaping (Base.Element) async -> Bool) { baseIterator = b; predicate = p }
     @inlinable public mutating func next() async rethrows -> Base.Element? {
       while let e = try await baseIterator.next() {
         if dropping, await predicate(e) { continue }
@@ -338,7 +338,7 @@ extension AsyncDropWhileSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate: predicate) }
 }
 
 public struct AsyncThrowingDropWhileSequence<Base: AsyncSequence> {
@@ -357,7 +357,7 @@ extension AsyncThrowingDropWhileSequence: AsyncSequence {
     @usableFromInline let predicate: (Base.Element) async throws -> Bool
     @usableFromInline var dropping = true
     @usableFromInline var finished = false
-    @usableFromInline init(_ b: Base.AsyncIterator, _ p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; predicate = p }
+    @usableFromInline init(_ b: Base.AsyncIterator, predicate p: @escaping (Base.Element) async throws -> Bool) { baseIterator = b; predicate = p }
     @inlinable public mutating func next() async throws -> Base.Element? {
       guard !finished else { return nil }
       while let e = try await baseIterator.next() {
@@ -373,7 +373,7 @@ extension AsyncThrowingDropWhileSequence: AsyncSequence {
       return nil
     }
   }
-  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate) }
+  @inlinable public __consuming func makeAsyncIterator() -> Iterator { return Iterator(base.makeAsyncIterator(), predicate: predicate) }
 }
 
 // MARK: - the operators
@@ -469,20 +469,49 @@ public final class TaskLocal<Value: Sendable>: Sendable, CustomStringConvertible
   }
 
   @discardableResult
-  public func withValue<R>(_ valueDuringOperation: __owned Value, operation: () async throws -> R,
+  public func withValue<R>(_ valueDuringOperation: Value, operation: () async throws -> R,
                            isolation: isolated (any Actor)? = #isolation,
                            file: String = #fileID, line: UInt = #line) async rethrows -> R {
+    return try await withValueImpl(valueDuringOperation, operation: operation, isolation: isolation, file: file, line: line)
+  }
+
+  @discardableResult
+  @usableFromInline
+  internal func withValueImpl<R>(_ valueDuringOperation: __owned Value, operation: () async throws -> R,
+                                 isolation: isolated (any Actor)?,
+                                 file: String = #fileID, line: UInt = #line) async rethrows -> R {
     _taskLocalValuePush(key: key, value: valueDuringOperation)
     defer { _taskLocalValuePop() }
     return try await operation()
   }
 
   @discardableResult
-  public func withValue<R>(_ valueDuringOperation: __owned Value, operation: () throws -> R,
+  public func withValue<R>(_ valueDuringOperation: Value, operation: () throws -> R,
                            file: String = #fileID, line: UInt = #line) rethrows -> R {
     _taskLocalValuePush(key: key, value: valueDuringOperation)
     defer { _taskLocalValuePop() }
     return try operation()
+  }
+
+  // From before functions took the isolation of their caller.
+  @discardableResult
+  @_unsafeInheritExecutor
+  @_silgen_name("$ss9TaskLocalC9withValue_9operation4file4lineqd__x_qd__yYaKXESSSutYaKlF")
+  public func _unsafeInheritExecutor_withValue<R>(_ valueDuringOperation: Value, operation: () async throws -> R,
+                                                  file: String = #fileID, line: UInt = #line) async rethrows -> R {
+    _taskLocalValuePush(key: key, value: valueDuringOperation)
+    defer { _taskLocalValuePop() }
+    return try await operation()
+  }
+  @discardableResult
+  @usableFromInline
+  @_unsafeInheritExecutor
+  @_silgen_name("$ss9TaskLocalC13withValueImpl_9operation4file4lineqd__xn_qd__yYaKXESSSutYaKlF")
+  internal func _unsafeInheritExecutor_withValueImpl<R>(_ valueDuringOperation: __owned Value, operation: () async throws -> R,
+                                                        file: String = #fileID, line: UInt = #line) async rethrows -> R {
+    _taskLocalValuePush(key: key, value: valueDuringOperation)
+    defer { _taskLocalValuePop() }
+    return try await operation()
   }
 
   public var projectedValue: TaskLocal<Value> { return self }

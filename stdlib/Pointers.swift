@@ -18,7 +18,7 @@ extension MemoryLayout {
 
 // ---- the common pointer protocol ----------------------------------------------
 
-public protocol _Pointer: Hashable, Strideable {
+public protocol _Pointer: Hashable, Strideable, CustomDebugStringConvertible, CustomReflectable {
   typealias Distance = Int
   associatedtype Pointee
   var _rawValue: Builtin.RawPointer { get }

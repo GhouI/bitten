@@ -134,6 +134,12 @@ static void d_swift_job_run_on_serial_and_task_executor(sw_job *job, sw_executor
 }
 DX_FN(swift_job_run_on_serial_and_task_executor);
 
+/* Starts a task on this thread, which is on its executor if it has one. */
+static void d_swift_task_immediate(sw_task *t, sw_executor e) { sw_run_job(&t->job, e); }
+DX_FN(swift_task_immediate);
+static void d_swift_task_startOnMainActor(sw_task *t) { sw_run_job(&t->job, sw_main_executor()); }
+DX_FN(swift_task_startOnMainActor);
+
 static void run_on_generic(void *job) { sw_run_job(job, (sw_executor){0, 0}); }
 static void run_on_main(void *job) { sw_run_job(job, sw_main_executor()); }
 
@@ -425,12 +431,43 @@ static int is_current(sw_executor e) {
     return 0;
 }
 
-static bool d_swift_task_isCurrentExecutor(sw_executor e) { return is_current(e); }
-DX_FN(swift_task_isCurrentExecutor);
+static int is_custom(sw_executor e) { return e.identity && e.impl && !sw_executor_is_main(e); }
+static const void *executor_witnesses(sw_executor e) { return (const void *)(e.impl & ~(uintptr_t)SW_EXEC_KIND_MASK); }
+
+/* Asks an executor written in Swift: 1 on it, 0 not, -1 it can't tell. */
+static int ask_isolating(sw_executor e) {
+    const sw_metadata *type = object_type(e.identity);
+    if ((e.impl & SW_EXEC_KIND_MASK) == SW_EXEC_COMPLEX_EQUALITY && is_custom(sw_cur_exec) &&
+        object_type(sw_cur_exec.identity) == type) {
+        static bool (*same)(void *current, void *executor, const sw_metadata *type, const void *wt);
+        if (!same) same = swift_helper("__task_serialExecutor_isSameExclusiveExecutionContext");
+        if (same(sw_cur_exec.identity, e.identity, type, executor_witnesses(e))) return 1;
+    }
+    static int8_t (*isolating)(void *executor, const sw_metadata *type, const void *wt);
+    if (!isolating) isolating = swift_helper("__task_serialExecutor_isIsolatingCurrentContext");
+    return isolating(e.identity, type, executor_witnesses(e));
+}
+/* The last resort: returns if we are on the executor, crashes if not. */
+static void check_isolated(sw_executor e) {
+    static check_isolated_fn fn;
+    if (!fn) fn = swift_helper("__task_serialExecutor_checkIsolated");
+    fn(e.identity, object_type(e.identity), executor_witnesses(e));
+}
+
+enum { SW_CURRENT_MAY_CRASH = 1 };
 static bool d_swift_task_isCurrentExecutorWithFlags(sw_executor e, uint64_t flags) {
-    return is_current(e);
+    if (is_current(e)) return true;
+    if (!is_custom(e)) return false;
+    int answer = ask_isolating(e);
+    if (answer >= 0 || !(flags & SW_CURRENT_MAY_CRASH)) return answer == 1;
+    check_isolated(e);
+    return true;
 }
 DX_FN(swift_task_isCurrentExecutorWithFlags);
+static bool d_swift_task_isCurrentExecutor(sw_executor e) {
+    return d_swift_task_isCurrentExecutorWithFlags(e, SW_CURRENT_MAY_CRASH);
+}
+DX_FN(swift_task_isCurrentExecutor);
 
 static bool d_swift_task_isOnExecutor(void *executor, const sw_metadata *type, const void *wt) {
     return is_current((sw_executor){executor, (uintptr_t)wt});
@@ -443,19 +480,13 @@ static bool d_swift_executor_isComplexEquality(sw_executor e) {
 DX_FN(swift_executor_isComplexEquality);
 
 static void d_swift_task_checkIsolated(sw_executor e) {
-    if (is_current(e)) return;
-    if (e.identity && e.impl && !sw_executor_is_main(e)) {
-        /* a custom executor may know better (checkIsolated crashes if not) */
-        static check_isolated_fn fn;
-        if (!fn) fn = swift_helper("__task_serialExecutor_checkIsolated");
-        fn(e.identity, object_type(e.identity), (const void *)(e.impl & ~(uintptr_t)SW_EXEC_KIND_MASK));
-        return;
-    }
-    sw_concurrency_fatal("Incorrect actor executor assumption");
+    if (!d_swift_task_isCurrentExecutor(e)) sw_concurrency_fatal("Incorrect actor executor assumption");
 }
 DX_FN(swift_task_checkIsolated);
 
-static int8_t d_swift_task_isIsolatingCurrentContext(sw_executor e) { return is_current(e) ? 1 : -1; }
+static int8_t d_swift_task_isIsolatingCurrentContext(sw_executor e) {
+    return is_current(e) ? 1 : is_custom(e) ? ask_isolating(e) : 0;
+}
 DX_FN(swift_task_isIsolatingCurrentContext);
 
 /* A synchronous actor-isolated function was called off its actor. As

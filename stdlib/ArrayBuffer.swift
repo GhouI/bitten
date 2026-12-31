@@ -350,13 +350,6 @@ internal struct _ContiguousArrayBuffer<Element> {
     return target + n
   }
 
-  /// A slice of this buffer's storage.
-  @inlinable
-  internal subscript(bounds: Range<Int>) -> _SliceBuffer<Element> {
-    return _SliceBuffer(owner: _storage, subscriptBaseAddress: firstElementAddress,
-                        indices: bounds, hasNativeBuffer: true)
-  }
-
   @inlinable
   internal func withUnsafeBufferPointer<R>(_ body: (UnsafeBufferPointer<Element>) throws -> R) rethrows -> R {
     defer { _fixLifetime(self) }
@@ -688,14 +681,6 @@ internal struct _ArrayBuffer<Element> {
   }
 
   @inlinable
-  internal subscript(bounds: Range<Int>) -> _SliceBuffer<Element> {
-    _typeCheck(bounds)
-    if _fastPath(_isNative) { return _native[bounds] }
-    let slice = _nonNative[bounds]
-    return unsafeBitCast(slice, to: _SliceBuffer<Element>.self)
-  }
-
-  @inlinable
   internal func withUnsafeBufferPointer<R>(_ body: (UnsafeBufferPointer<Element>) throws -> R) rethrows -> R {
     if _fastPath(_isNativeTypeChecked) {
       return try _nativeTypeChecked.withUnsafeBufferPointer(body)
@@ -798,11 +783,6 @@ internal struct _SliceBuffer<Element> {
   @inlinable internal subscript(position: Int) -> Element {
     get { return subscriptBaseAddress[position] }
     nonmutating set { subscriptBaseAddress[position] = newValue }
-  }
-
-  @inlinable internal subscript(bounds: Range<Int>) -> _SliceBuffer<Element> {
-    return _SliceBuffer(owner: owner, subscriptBaseAddress: subscriptBaseAddress,
-                        indices: bounds, hasNativeBuffer: _hasNativeBuffer)
   }
 
   @inlinable

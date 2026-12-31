@@ -14,7 +14,7 @@ static const char *const section_names[SW_SECT_COUNT] = {
     [SW_SECT_FIELDMD] = "__swift5_fieldmd", [SW_SECT_ASSOCTY] = "__swift5_assocty",
     [SW_SECT_BUILTIN] = "__swift5_builtin", [SW_SECT_CAPTURE] = "__swift5_capture",
     [SW_SECT_TYPEREF] = "__swift5_typeref", [SW_SECT_REFLSTR] = "__swift5_reflstr",
-    [SW_SECT_MPENUM] = "__swift5_mpenum",
+    [SW_SECT_MPENUM] = "__swift5_mpenum",   [SW_SECT_REPLACE] = "__swift5_replace",
 };
 
 struct listener {

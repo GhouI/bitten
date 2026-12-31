@@ -401,6 +401,14 @@ extern unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 extern __int128 __divti3(__int128, __int128);
 extern __int128 __modti3(__int128, __int128);
 DX_PASS(__udivti3); DX_PASS(__umodti3); DX_PASS(__divti3); DX_PASS(__modti3);
+/* A product, and whether it overflowed. */
+static __int128 d___muloti4(__int128 a, __int128 b, int *overflow) {
+    __int128 r = (__int128)((unsigned __int128)a * (unsigned __int128)b);
+    __int128 min = (__int128)((unsigned __int128)1 << 127);
+    *overflow = a && ((a == -1 && b == min) || (b == -1 && a == min) || (a != -1 && r / a != b));
+    return r;
+}
+DX_FN(__muloti4);
 extern __int128 __fixdfti(double);
 extern unsigned __int128 __fixunsdfti(double);
 extern double __floattidf(__int128), __floatuntidf(unsigned __int128);

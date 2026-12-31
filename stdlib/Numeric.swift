@@ -62,6 +62,8 @@ where Magnitude: BinaryInteger, Magnitude.Magnitude == Magnitude {
   init<T>(_ source: T) where T: BinaryInteger
   init<T>(truncatingIfNeeded source: T) where T: BinaryInteger
   init<T>(clamping source: T) where T: BinaryInteger
+  associatedtype Words: RandomAccessCollection where Words.Element == UInt, Words.Index == Int
+  var words: Words { get }
   var _lowWord: UInt { get }
   var bitWidth: Int { get }
   func _binaryLogarithm() -> Int
@@ -93,6 +95,23 @@ where Magnitude: BinaryInteger, Magnitude.Magnitude == Magnitude {
 }
 
 extension BinaryInteger {
+  @inlinable public var _lowWord: UInt { return words.first ?? 0 }
+  /// Word i of the value written out to any width.
+  @inlinable internal func _word(_ i: Int) -> UInt {
+    let w = words
+    if i < w.count { return w[w.index(w.startIndex, offsetBy: i)] }
+    return Self.isSigned && self < (0 as Self) ? ~0 : 0
+  }
+  /// This and another value of the same sign compared from the top word.
+  @inlinable internal func _isLess<Other: BinaryInteger>(than other: Other, orEqual equal: Bool) -> Bool {
+    var i = Swift.max(bitWidth, other.bitWidth) / 64 + 1
+    while i >= 0 {
+      let a = _word(i), b = other._word(i)
+      if a != b { return a < b }
+      i -= 1
+    }
+    return equal
+  }
   @inlinable public init() { self = 0 }
   @inlinable
   public func quotientAndRemainder(dividingBy rhs: Self) -> (quotient: Self, remainder: Self) {
@@ -120,13 +139,20 @@ extension BinaryInteger {
   @inlinable public static func == <Other: BinaryInteger>(lhs: Self, rhs: Other) -> Bool {
     let ln = lhs < (0 as Self), rn = rhs < (0 as Other)
     if ln != rn { return false }
+    if lhs.bitWidth > 64 || rhs.bitWidth > 64 {
+      return !lhs._isLess(than: rhs, orEqual: false) && lhs._isLess(than: rhs, orEqual: true)
+    }
     return lhs._lowWord == rhs._lowWord
   }
   @inlinable public static func < <Other: BinaryInteger>(lhs: Self, rhs: Other) -> Bool {
     let ln = lhs < (0 as Self), rn = rhs < (0 as Other)
     if ln != rn { return ln }
+    if lhs.bitWidth > 64 || rhs.bitWidth > 64 { return lhs._isLess(than: rhs, orEqual: false) }
     return lhs._lowWord < rhs._lowWord
   }
+  @inlinable public static func > <Other: BinaryInteger>(lhs: Self, rhs: Other) -> Bool { return rhs < lhs }
+  @inlinable public static func <= <Other: BinaryInteger>(lhs: Self, rhs: Other) -> Bool { return !(rhs < lhs) }
+  @inlinable public static func >= <Other: BinaryInteger>(lhs: Self, rhs: Other) -> Bool { return !(lhs < rhs) }
 }
 
 public protocol FixedWidthInteger: BinaryInteger, LosslessStringConvertible
@@ -142,6 +168,8 @@ where Magnitude: FixedWidthInteger & UnsignedInteger, Stride: SignedInteger {
   func multipliedReportingOverflow(by rhs: Self) -> (partialValue: Self, overflow: Bool)
   func dividedReportingOverflow(by rhs: Self) -> (partialValue: Self, overflow: Bool)
   func remainderReportingOverflow(dividingBy rhs: Self) -> (partialValue: Self, overflow: Bool)
+  func multipliedFullWidth(by other: Self) -> (high: Self, low: Self.Magnitude)
+  func dividingFullWidth(_ dividend: (high: Self, low: Self.Magnitude)) -> (quotient: Self, remainder: Self)
   init(_truncatingBits bits: UInt)
   var nonzeroBitCount: Int { get }
   var leadingZeroBitCount: Int { get }
@@ -172,10 +200,17 @@ extension FixedWidthInteger {
   @inlinable public static func &<<= (lhs: inout Self, rhs: Self) { lhs = lhs &<< rhs }
 
   /// The truncating conversion every fixed-width integer shares: the low
-  /// word of the source, sign-extended or not, cut to Self's width. All
-  /// types here are at most one word wide.
+  /// word of the source, sign-extended or not, cut to Self's width; every
+  /// word when Self is wider.
   @inlinable public init<T: BinaryInteger>(truncatingIfNeeded source: T) {
     self.init(_truncatingBits: source._lowWord)
+    if Self.bitWidth > 64 {
+      var shift = 64
+      while shift < Self.bitWidth {
+        self |= Self(_truncatingBits: source._word(shift / 64)) &<< Self(_truncatingBits: UInt(bitPattern: shift))
+        shift += 64
+      }
+    }
   }
 
   /// A checked conversion; traps when the value does not fit.
@@ -187,15 +222,11 @@ extension FixedWidthInteger {
   @inlinable public init?<T: BinaryInteger>(exactly source: T) {
     let negative = source < (0 as T)
     if negative && !Self.isSigned { return nil }
-    // Sources wider than a word only fit when their high words carry no
-    // information; with one-word types the low word and sign decide.
-    if source.bitWidth > 64 {
-      let back = T(truncatingIfNeeded: Self(_truncatingBits: source._lowWord))
-      if back != source { return nil }
-    }
-    let candidate = Self(_truncatingBits: source._lowWord)
+    let candidate = Self(truncatingIfNeeded: source)
     if (candidate < (0 as Self)) != negative { return nil }
-    if T(truncatingIfNeeded: candidate) != source { return nil }
+    if source.bitWidth > 64 || Self.bitWidth > 64 {
+      if candidate != source { return nil }
+    } else if T(truncatingIfNeeded: candidate) != source { return nil }
     self = candidate
   }
 

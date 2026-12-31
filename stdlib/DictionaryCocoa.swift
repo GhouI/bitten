@@ -122,6 +122,10 @@ extension __CocoaDictionary {
     internal init() {}
 
     @usableFromInline
+    internal func nextKey() -> AnyObject? {
+      _cocoaDictionaryUnsupported()
+    }
+    @usableFromInline
     internal func next() -> (key: AnyObject, value: AnyObject)? {
       _cocoaDictionaryUnsupported()
     }

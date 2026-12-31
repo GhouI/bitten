@@ -37,6 +37,7 @@ enum {
     SW_SECT_TYPEREF,
     SW_SECT_REFLSTR,
     SW_SECT_MPENUM,
+    SW_SECT_REPLACE,  /* __swift5_replace: replacements of dynamic functions */
     SW_SECT_COUNT
 };
 /* Calls cb for the section `which` of every image loaded so far, and (when

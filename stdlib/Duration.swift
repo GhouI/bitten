@@ -137,14 +137,21 @@ extension Duration: AdditiveArithmetic {
   public static func -= (lhs: inout Duration, rhs: Duration) { lhs = lhs - rhs }
 }
 extension Duration: DurationProtocol {
-  public static func / (lhs: Duration, rhs: Int) -> Duration { return .seconds(lhs._doubleSeconds / Double(rhs)) }
+  internal var _attoseconds: Int128 { return (Int128(_high) << 64) | Int128(_low) }
+  internal init(_attoseconds v: Int128) {
+    self.init(_high: Int64(truncatingIfNeeded: v >> 64), low: UInt64(truncatingIfNeeded: v))
+  }
+  public static func / (lhs: Duration, rhs: Int) -> Duration { return Duration(_attoseconds: lhs._attoseconds / Int128(rhs)) }
   public static func /= (lhs: inout Duration, rhs: Int) { lhs = lhs / rhs }
-  public static func * (lhs: Duration, rhs: Int) -> Duration { return lhs * Double(rhs) }
+  public static func * (lhs: Duration, rhs: Int) -> Duration { return Duration(_attoseconds: lhs._attoseconds * Int128(rhs)) }
   public static func *= (lhs: inout Duration, rhs: Int) { lhs = lhs * rhs }
-  public static func / (lhs: Duration, rhs: Duration) -> Double { return lhs._doubleSeconds / rhs._doubleSeconds }
-  public static func * (lhs: Duration, rhs: Double) -> Duration { return .seconds(lhs._doubleSeconds * rhs) }
-  public static func * <T: BinaryInteger>(lhs: Duration, rhs: T) -> Duration { return lhs * Double(Int64(rhs)) }
-  public static func / <T: BinaryInteger>(lhs: Duration, rhs: T) -> Duration { return lhs / Int(rhs) }
+  public static func / (lhs: Duration, rhs: Duration) -> Double { return Double(lhs._attoseconds) / Double(rhs._attoseconds) }
+  public static func / (lhs: Duration, rhs: Double) -> Duration { return Duration(_attoseconds: Int128(Double(lhs._attoseconds) / rhs)) }
+  public static func * (lhs: Duration, rhs: Double) -> Duration { return Duration(_attoseconds: Int128(Double(lhs._attoseconds) * rhs)) }
+  public static func * <T: BinaryInteger>(lhs: Duration, rhs: T) -> Duration { return Duration(_attoseconds: lhs._attoseconds * Int128(rhs)) }
+  public static func / <T: BinaryInteger>(lhs: Duration, rhs: T) -> Duration { return Duration(_attoseconds: lhs._attoseconds / Int128(rhs)) }
+  public static func *= <T: BinaryInteger>(lhs: inout Duration, rhs: T) { lhs = lhs * rhs }
+  public static func /= <T: BinaryInteger>(lhs: inout Duration, rhs: T) { lhs = lhs / rhs }
 }
 extension Duration: CustomStringConvertible {
   public var description: String { return "\(_doubleSeconds) seconds" }
