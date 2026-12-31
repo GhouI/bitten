@@ -559,5 +559,7 @@ extension _NativeDictionary.Iterator: IteratorProtocol {
   }
 }
 
-// _MergeError (the error init(uniqueKeysWithValues:) throws through merge on
-// a duplicate key) comes with the Error protocol, which needs String.
+/// Thrown, and caught, inside the merging that programs inline, when a key
+/// comes twice where it may not.
+@usableFromInline
+internal enum _MergeError: Error { case keyCollision }

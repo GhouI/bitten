@@ -296,6 +296,14 @@ internal class _AnySequenceBox<Element> {
   @inlinable internal func _map<T>(_ transform: (Element) throws -> T) rethrows -> [T] { Builtin.unreachable() }
   @inlinable internal func _filter(_ isIncluded: (Element) throws -> Bool) rethrows -> [Element] { Builtin.unreachable() }
   @inlinable internal func _forEach(_ body: (Element) throws -> Void) rethrows { Builtin.unreachable() }
+  @inlinable internal func __customContainsEquatableElement(_ element: Element) -> Bool? { Builtin.unreachable() }
+  @inlinable internal func __copyToContiguousArray() -> ContiguousArray<Element> { Builtin.unreachable() }
+  @inlinable internal func _dropFirst(_ n: Int) -> _AnySequenceBox<Element> { Builtin.unreachable() }
+  @inlinable internal func _drop(while predicate: (Element) throws -> Bool) rethrows -> _AnySequenceBox<Element> { Builtin.unreachable() }
+  @inlinable internal func _dropLast(_ n: Int) -> [Element] { Builtin.unreachable() }
+  @inlinable internal func _prefix(_ maxLength: Int) -> _AnySequenceBox<Element> { Builtin.unreachable() }
+  @inlinable internal func _prefix(while predicate: (Element) throws -> Bool) rethrows -> [Element] { Builtin.unreachable() }
+  @inlinable internal func _suffix(_ maxLength: Int) -> [Element] { Builtin.unreachable() }
 }
 
 @_fixed_layout
@@ -309,6 +317,18 @@ internal final class _SequenceBox<S: Sequence>: _AnySequenceBox<S.Element> {
   @inlinable internal override func _map<T>(_ transform: (S.Element) throws -> T) rethrows -> [T] { return try _base.map(transform) }
   @inlinable internal override func _filter(_ isIncluded: (S.Element) throws -> Bool) rethrows -> [S.Element] { return try _base.filter(isIncluded) }
   @inlinable internal override func _forEach(_ body: (S.Element) throws -> Void) rethrows { return try _base.forEach(body) }
+  @inlinable internal override func __customContainsEquatableElement(_ element: S.Element) -> Bool? {
+    return _base._customContainsEquatableElement(element)
+  }
+  @inlinable internal override func __copyToContiguousArray() -> ContiguousArray<S.Element> { return _base._copyToContiguousArray() }
+  @inlinable internal override func _dropFirst(_ n: Int) -> _AnySequenceBox<S.Element> { return _SequenceBox<DropFirstSequence<S>>(_base: _base.dropFirst(n)) }
+  @inlinable internal override func _drop(while predicate: (S.Element) throws -> Bool) rethrows -> _AnySequenceBox<S.Element> {
+    return _SequenceBox<DropWhileSequence<S>>(_base: try _base.drop(while: predicate))
+  }
+  @inlinable internal override func _dropLast(_ n: Int) -> [S.Element] { return _base.dropLast(n) }
+  @inlinable internal override func _prefix(_ maxLength: Int) -> _AnySequenceBox<S.Element> { return _SequenceBox<PrefixSequence<S>>(_base: _base.prefix(maxLength)) }
+  @inlinable internal override func _prefix(while predicate: (S.Element) throws -> Bool) rethrows -> [S.Element] { return try _base.prefix(while: predicate) }
+  @inlinable internal override func _suffix(_ maxLength: Int) -> [S.Element] { return _base.suffix(maxLength) }
 }
 
 // MARK: - tuple comparison (arities 2 through 6, as Apple's library has)

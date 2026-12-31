@@ -335,6 +335,8 @@ extension Substring.UTF16View: BidirectionalCollection {
   @inlinable public func index(_ i: Index, offsetBy n: Int, limitedBy limit: Index) -> Index? {
     return _slice._base.index(i, offsetBy: n, limitedBy: limit)
   }
+  @inlinable public func formIndex(after i: inout Index) { i = _slice._base.index(after: i) }
+  @inlinable public func formIndex(before i: inout Index) { i = _slice._base.index(before: i) }
   @inlinable public func distance(from start: Index, to end: Index) -> Int {
     return _slice._base.distance(from: start, to: end)
   }
@@ -355,6 +357,8 @@ extension Substring.UnicodeScalarView: BidirectionalCollection {
   }
   @inlinable public func index(after i: Index) -> Index { return _slice._base.index(after: i) }
   @inlinable public func index(before i: Index) -> Index { return _slice._base.index(before: i) }
+  @inlinable public func formIndex(after i: inout Index) { i = _slice._base.index(after: i) }
+  @inlinable public func formIndex(before i: inout Index) { i = _slice._base.index(before: i) }
   @inlinable public func distance(from start: Index, to end: Index) -> Int {
     return _slice._base.distance(from: start, to: end)
   }

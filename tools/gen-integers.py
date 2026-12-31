@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate stdlib Integers.swift: the ten fixed-width integer types share
+"""Generate stdlib Integers.swift: the fixed-width integer types share
 one template. Usage: gen-integers.py > Integers.swift"""
 
 TYPES = [  # name, bits, signed
@@ -7,6 +7,7 @@ TYPES = [  # name, bits, signed
     ("Int", 64, True),
     ("UInt8", 8, False), ("UInt16", 16, False), ("UInt32", 32, False), ("UInt64", 64, False),
     ("UInt", 64, False),
+    ("Int128", 128, True), ("UInt128", 128, False),
 ]
 
 def one(name, bits, signed):
@@ -106,12 +107,18 @@ def tower(name, bits, signed):
     else:
         mx, mn = str(2 ** bits - 1), "0"
         magnitude = ""
-    to64 = f"Builtin.{ext}OrBitCast_{b}_Int64"
-    if bits == 64:
+    to64 = f"Builtin.{'trunc' if bits > 64 else ext}OrBitCast_{b}_Int64"
+    count = "truncOrBitCast" if bits > 64 else "zextOrBitCast"
+    if bits > 64:
+        from64 = f"Builtin.zextOrBitCast_Int64_{b}(bits._value)"
+    elif bits == 64:
         from64 = "bits._value"
     else:
         from64 = f"Builtin.truncOrBitCast_Int64_{b}(bits._value)"
-    if signed and bits == 64:
+    if bits > 64:
+        distance = "return other >= self ? Int(other - self) : -Int(self - other)"
+        advanced = f"return n >= 0 ? self + {name}(n) : self - {name}(n.magnitude)"
+    elif signed and bits == 64:
         distance = "return Int((other - self)._value)"
         advanced = f"return self + {name}(n._value)"
     elif bits < 64:
@@ -140,15 +147,33 @@ extension {name}: FixedWidthInteger, {conf} {{
   @_transparent public init(bitPattern x: {other}) {{ _value = x._value }}
   @_transparent public var _lowWord: UInt {{ return UInt({to64}(_value)) }}
   @_transparent public var trailingZeroBitCount: Int {{
-    return Int(Builtin.zextOrBitCast_{b}_Int64(Builtin.int_cttz_{b}(_value, false._value)))
+    return Int(Builtin.{count}_{b}_Int64(Builtin.int_cttz_{b}(_value, false._value)))
   }}
   @_transparent public var leadingZeroBitCount: Int {{
-    return Int(Builtin.zextOrBitCast_{b}_Int64(Builtin.int_ctlz_{b}(_value, false._value)))
+    return Int(Builtin.{count}_{b}_Int64(Builtin.int_ctlz_{b}(_value, false._value)))
   }}
   @_transparent public var nonzeroBitCount: Int {{
-    return Int(Builtin.zextOrBitCast_{b}_Int64(Builtin.int_ctpop_{b}(_value)))
+    return Int(Builtin.{count}_{b}_Int64(Builtin.int_ctpop_{b}(_value)))
   }}
   @_transparent public var byteSwapped: {name} {{ {swap} }}
+  /// The value a machine word at a time, lowest first.
+  @frozen public struct Words: RandomAccessCollection, Sendable {{
+    public typealias Indices = Range<Int>
+    public typealias SubSequence = Slice<{name}.Words>
+    @usableFromInline internal var _value: {name}
+    @inlinable public init(_ value: {name}) {{ _value = value }}
+    @inlinable public var count: Int {{ return {max(1, bits // 64)} }}
+    @inlinable public var startIndex: Int {{ return 0 }}
+    @inlinable public var endIndex: Int {{ return count }}
+    @inlinable public var indices: Indices {{ return startIndex..<endIndex }}
+    @_transparent public func index(after i: Int) -> Int {{ return i + 1 }}
+    @_transparent public func index(before i: Int) -> Int {{ return i - 1 }}
+    @inlinable public subscript(position: Int) -> UInt {{
+      _precondition(position >= 0 && position < count, "Word index out of range")
+      return {"_value._lowWord" if bits <= 64 else f"(_value &>> {name}(_truncatingBits: UInt(bitPattern: position &* 64)))._lowWord"}
+    }}
+  }}
+  @_transparent public var words: Words {{ return Words(self) }}
   /// The full double-width product, through the Builtin integer twice as wide.
   @_transparent public func multipliedFullWidth(by other: {name}) -> (high: {name}, low: {mag}) {{
     let a = Builtin.{ext}OrBitCast_{b}_Int{bits2}(_value)
@@ -200,6 +225,15 @@ extension {name} {{
 
 def hashing(name, bits, signed):
     b = f"Int{bits}"
+    if bits > 64:
+        return f"""
+extension {name}: Hashable {{
+  public func hash(into hasher: inout Hasher) {{
+    hasher._combine(UInt64(_lowWord))
+    hasher._combine(UInt64((self &>> 64)._lowWord))
+  }}
+}}
+"""
     if bits == 64:
         u = "UInt" if name in ("Int", "UInt") else "UInt64"
         raw = "return Hasher._hash(seed: seed, UInt64(_value))"
@@ -263,7 +297,8 @@ print(word("UInt", False))
 for t in TYPES:
     print(hashing(*t))
 for t in TYPES:
-    print(from_floats(*t))
+    if t[1] <= 64:  # 128 bits convert generically
+        print(from_floats(*t))
 # A hint for the optimizer that a signed value is not negative.
 for name, bits, signed in TYPES:
     if signed:

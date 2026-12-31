@@ -232,6 +232,10 @@ static void d_swift_unexpectedError(const void *error, const char *file, long fi
 }
 DX_FN(swift_unexpectedError);
 
+/* Says what went wrong, for a caller that then stops by itself. */
+static void d_swift_reportError(uint32_t flags, const char *message) { report(message); }
+DX_FN(swift_reportError);
+
 /* An error as an NSError: Foundation's overlay does the conversion
  * (_convertErrorToNSError, taking the error existential's single word). */
 static void *d__swift_stdlib_bridgeErrorToNSError(void *error) {

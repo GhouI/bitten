@@ -144,27 +144,116 @@ extension ClosedRange: Equatable {
 }
 
 extension ClosedRange where Bound: Strideable, Bound.Stride: SignedInteger {
-  /// Iterates lower...upper without overflowing past upperBound.
-  @frozen public struct Iterator: IteratorProtocol {
-    @usableFromInline internal var _next: Bound
-    @usableFromInline internal let _upper: Bound
-    @usableFromInline internal var _done: Bool
-    @inlinable internal init(_ r: ClosedRange<Bound>) {
-      _next = r.lowerBound
-      _upper = r.upperBound
-      _done = false
+  /// A range that ends at its type's last value has no value past it, so
+  /// the end is a case of its own.
+  @frozen public enum Index {
+    case pastEnd
+    case inRange(Bound)
+  }
+  @inlinable public init(_ other: Range<Bound>) {
+    _precondition(!other.isEmpty, "Can't form an empty closed range")
+    self.init(_uncheckedBounds: (lower: other.lowerBound, upper: other.upperBound.advanced(by: -1)))
+  }
+}
+extension ClosedRange.Index: Comparable {
+  @inlinable public static func == (a: ClosedRange<Bound>.Index, b: ClosedRange<Bound>.Index) -> Bool {
+    switch (a, b) {
+    case (.inRange(let x), .inRange(let y)): return x == y
+    case (.pastEnd, .pastEnd): return true
+    default: return false
     }
-    @inlinable public mutating func next() -> Bound? {
-      if _done { return nil }
-      let v = _next
-      if v == _upper { _done = true } else { _next = v.advanced(by: 1) }
-      return v
+  }
+  @inlinable public static func < (a: ClosedRange<Bound>.Index, b: ClosedRange<Bound>.Index) -> Bool {
+    switch (a, b) {
+    case (.inRange(let x), .inRange(let y)): return x < y
+    case (.inRange, .pastEnd): return true
+    default: return false
+    }
+  }
+}
+extension ClosedRange.Index: Hashable where Bound: Strideable, Bound.Stride: SignedInteger, Bound: Hashable {
+  @inlinable public func hash(into hasher: inout Hasher) {
+    switch self {
+    case .inRange(let v):
+      hasher.combine(0 as Int8)
+      hasher.combine(v)
+    case .pastEnd: hasher.combine(1 as Int8)
     }
   }
 }
 extension ClosedRange: Sequence where Bound: Strideable, Bound.Stride: SignedInteger {
   public typealias Element = Bound
-  @inlinable public __consuming func makeIterator() -> Iterator { return Iterator(self) }
+  public typealias Iterator = IndexingIterator<ClosedRange<Bound>>
+}
+extension ClosedRange: Collection, BidirectionalCollection, RandomAccessCollection
+where Bound: Strideable, Bound.Stride: SignedInteger {
+  public typealias SubSequence = Slice<ClosedRange<Bound>>
+  @inlinable public var startIndex: Index { return .inRange(lowerBound) }
+  @inlinable public var endIndex: Index { return .pastEnd }
+  @inlinable public func index(after i: Index) -> Index {
+    guard case .inRange(let x) = i else { _preconditionFailure("Incrementing past end index") }
+    return x == upperBound ? .pastEnd : .inRange(x.advanced(by: 1))
+  }
+  @inlinable public func index(before i: Index) -> Index {
+    guard case .inRange(let x) = i else { return .inRange(upperBound) }
+    _precondition(x > lowerBound, "Incrementing past start index")
+    return .inRange(x.advanced(by: -1))
+  }
+  @inlinable public func index(_ i: Index, offsetBy distance: Int) -> Index {
+    if distance == 0 { return i }
+    guard case .inRange(let x) = i else {
+      _precondition(distance < 0, "Advancing past end index")
+      return index(.inRange(upperBound), offsetBy: distance + 1)
+    }
+    let left = Int(truncatingIfNeeded: x.distance(to: upperBound))
+    if distance > left {
+      _precondition(distance == left + 1, "Advancing past end index")
+      return .pastEnd
+    }
+    let moved = x.advanced(by: Bound.Stride(truncatingIfNeeded: distance))
+    _precondition(moved >= lowerBound, "Advancing past start index")
+    return .inRange(moved)
+  }
+  @inlinable public func distance(from start: Index, to end: Index) -> Int {
+    switch (start, end) {
+    case (.inRange(let a), .inRange(let b)): return Int(truncatingIfNeeded: a.distance(to: b))
+    case (.inRange(let a), .pastEnd): return Int(truncatingIfNeeded: a.distance(to: upperBound)) + 1
+    case (.pastEnd, .inRange(let b)): return Int(truncatingIfNeeded: upperBound.distance(to: b)) - 1
+    case (.pastEnd, .pastEnd): return 0
+    }
+  }
+  @inlinable public subscript(position: Index) -> Bound {
+    guard case .inRange(let x) = position else { _preconditionFailure("Index out of range") }
+    return x
+  }
+  @inlinable public subscript(bounds: Range<Index>) -> Slice<ClosedRange<Bound>> { return Slice(base: self, bounds: bounds) }
+  @inlinable public func _customContainsEquatableElement(_ element: Bound) -> Bool? {
+    return lowerBound <= element && element <= upperBound
+  }
+  @inlinable public func _customIndexOfEquatableElement(_ element: Bound) -> Index?? {
+    return lowerBound <= element && element <= upperBound ? .some(.inRange(element)) : .some(nil)
+  }
+  @inlinable public func _customLastIndexOfEquatableElement(_ element: Bound) -> Index?? {
+    return _customIndexOfEquatableElement(element)
+  }
+}
+
+extension Range where Bound: Strideable, Bound.Stride: SignedInteger {
+  @inlinable public init(_ other: ClosedRange<Bound>) {
+    self.init(_uncheckedBounds: (lower: other.lowerBound, upper: other.upperBound.advanced(by: 1)))
+  }
+}
+extension Range: Hashable where Bound: Hashable {
+  @inlinable public func hash(into hasher: inout Hasher) {
+    hasher.combine(lowerBound)
+    hasher.combine(upperBound)
+  }
+}
+extension ClosedRange: Hashable where Bound: Hashable {
+  @inlinable public func hash(into hasher: inout Hasher) {
+    hasher.combine(lowerBound)
+    hasher.combine(upperBound)
+  }
 }
 
 // ---- partial ranges ---------------------------------------------------------------------

@@ -85,6 +85,7 @@ extension Array {
     _precondition(index <= _buffer.count, "Array index is out of range")
     _precondition(index >= 0, "Negative Array index is out of range")
   }
+  @inlinable @_semantics("array.get_count") internal func _getCount() -> Int { return _buffer.count }
   @inlinable internal func _getElement(_ index: Int, wasNativeTypeChecked: Bool) -> Element {
     return _buffer.getElement(index, wasNativeTypeChecked: wasNativeTypeChecked)
   }
@@ -463,12 +464,3 @@ public protocol ExpressibleByArrayLiteral {
   associatedtype ArrayLiteralElement
   init(arrayLiteral elements: ArrayLiteralElement...)
 }
-
-/// What Array, ContiguousArray and ArraySlice share, for code generic over
-/// them (the standard library's own algorithms, inlined into programs).
-public protocol _ArrayProtocol: RangeReplaceableCollection, ExpressibleByArrayLiteral where Indices == Range<Int> {
-  var capacity: Int { get }
-}
-extension Array: _ArrayProtocol {}
-extension ContiguousArray: _ArrayProtocol {}
-extension ArraySlice: _ArrayProtocol {}

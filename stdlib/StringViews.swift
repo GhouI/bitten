@@ -132,6 +132,8 @@ extension String.UTF8View {
   @usableFromInline @inline(never)
   internal func _foreignIndex(_ i: Index, offsetBy n: Int) -> Index { _guts._foreignUTF8Unavailable() }
   @usableFromInline @inline(never)
+  internal func _foreignIndex(_ i: Index, offsetBy n: Int, limitedBy limit: Index) -> Index? { _guts._foreignUTF8Unavailable() }
+  @usableFromInline @inline(never)
   internal func _foreignDistance(from i: Index, to j: Index) -> Int { _guts._foreignUTF8Unavailable() }
   @usableFromInline @inline(never)
   internal func _foreignSubscript(position i: Index) -> UInt8 { _guts._foreignUTF8Unavailable() }
@@ -264,6 +266,8 @@ extension String.UnicodeScalarView: RangeReplaceableCollection {
     _guts = s._guts
   }
 
+  public mutating func reserveCapacity(_ n: Int) { _guts.reserveCapacity(n) }
+
   public mutating func append<S: Sequence>(contentsOf newElements: S) where S.Element == Unicode.Scalar {
     var s = String(_guts)
     _guts = _StringGuts()
@@ -395,6 +399,11 @@ extension String.UTF16View: BidirectionalCollection {
     return _guts.index(utf16Offset: offset)
   }
 
+  // Programs reach these when a string is an NSString left as it is.
+  // Bridging copies one, so there is none, and these are the native ways.
+  @usableFromInline internal func _foreignIndex(after i: Index) -> Index { return index(after: i) }
+  @usableFromInline internal func _foreignIndex(before i: Index) -> Index { return index(before: i) }
+  @usableFromInline internal func _foreignSubscript(position i: Index) -> UInt16 { return self[i] }
   @usableFromInline @inline(never)
   internal func _foreignCount() -> Int { _guts._foreignUTF8Unavailable() }
 

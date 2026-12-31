@@ -123,10 +123,14 @@ extension _StringGuts {
     return b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4
   }
 
-  internal func fastUTF8ScalarLength(endingAt i: Int) -> Int {
+  @usableFromInline internal func fastUTF8ScalarLength(endingAt i: Int) -> Int {
     var k = i - 1
     while _utf8IsContinuation(utf8Byte(at: k)) { k -= 1 }
     return i - k
+  }
+
+  @usableFromInline internal func fastUTF8Scalar(startingAt i: Int) -> Unicode.Scalar {
+    return Unicode.Scalar(_value: scalar(at: i).scalar)
   }
 
   internal func scalar(at i: Int) -> (scalar: UInt32, length: Int) {

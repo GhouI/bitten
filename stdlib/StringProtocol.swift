@@ -8,7 +8,7 @@ public protocol StringProtocol
     LosslessStringConvertible, ExpressibleByStringInterpolation,
     Hashable, Comparable
   where Element == Character, Index == String.Index,
-        StringInterpolation == DefaultStringInterpolation
+        SubSequence: StringProtocol, StringInterpolation == DefaultStringInterpolation
 {
   associatedtype UTF8View: Collection
   where UTF8View.Element == UInt8, UTF8View.Index == String.Index
@@ -26,8 +26,13 @@ public protocol StringProtocol
   func lowercased() -> String
   func uppercased() -> String
 
+  init<C: Collection, Encoding: Unicode.Encoding>(decoding codeUnits: C, as sourceEncoding: Encoding.Type)
+  where C.Element == Encoding.CodeUnit
   init(cString nullTerminatedUTF8: UnsafePointer<CChar>)
+  init<Encoding: Unicode.Encoding>(decodingCString nullTerminatedCodeUnits: UnsafePointer<Encoding.CodeUnit>, as sourceEncoding: Encoding.Type)
   func withCString<Result>(_ body: (UnsafePointer<CChar>) throws -> Result) rethrows -> Result
+  func withCString<Result, Encoding: Unicode.Encoding>(encodedAs targetEncoding: Encoding.Type,
+                                                       _ body: (UnsafePointer<Encoding.CodeUnit>) throws -> Result) rethrows -> Result
 }
 
 extension String: StringProtocol {}

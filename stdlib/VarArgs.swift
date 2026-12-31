@@ -38,50 +38,56 @@ extension UnsafeMutableRawPointer: CVarArg { public var _cVarArgEncoding: [Int] 
   @inlinable public init(_fromUnsafeMutablePointer from: UnsafeMutableRawPointer) { _value = from }
 }
 
+@usableFromInline internal let _countGPRegisters = 6
+@usableFromInline internal let _countFPRegisters = 8
+/// A vector register is two words of the save area.
+@usableFromInline internal let _fpRegisterWords = 2
+@usableFromInline internal let _registerSaveWords = _countGPRegisters + _countFPRegisters * _fpRegisterWords
+
 /// Builds an x86-64 System V va_list: a header pointing at a register save
 /// area (6 integer registers, then 8 vector registers of 16 bytes) and an
-/// overflow area for arguments that did not fit.
+/// overflow area for the arguments that did not fit, which follows it in
+/// `storage`. Programs inline the making of one, so its fields are Apple's.
+@_fixed_layout @usableFromInline
 final internal class __VaListBuilder {
-  internal var _gp: [Int] = []
-  internal var _fp: [Int] = []
-  internal var _overflow: [Int] = []
-  internal var _memory: UnsafeMutableRawPointer? = nil
+  @frozen @usableFromInline
+  internal struct Header {
+    @usableFromInline internal var gp_offset = UInt32(0)
+    @usableFromInline internal var fp_offset = UInt32(_countGPRegisters * 8)
+    @usableFromInline internal var overflow_arg_area: UnsafeMutablePointer<Int>?
+    @usableFromInline internal var reg_save_area: UnsafeMutablePointer<Int>?
+    @inlinable internal init() {}
+  }
+  @usableFromInline internal var gpRegistersUsed = 0
+  @usableFromInline internal var fpRegistersUsed = 0
+  @usableFromInline final internal var header = Header()
+  @usableFromInline internal var storage: ContiguousArray<Int>
 
-  internal init() {}
+  @inlinable internal init() { storage = ContiguousArray(repeating: 0, count: _registerSaveWords) }
+  @inlinable deinit {}
 
+  @inlinable
   internal func append(_ arg: CVarArg) {
     let words = arg._cVarArgEncoding
-    if arg is _CVarArgPassedAsDouble, words.count == 1, _fp.count < 8 {
-      _fp.append(words[0])
-    } else if words.count == 1, _gp.count < 6 {
-      _gp.append(words[0])
+    if arg is _CVarArgPassedAsDouble, words.count == 1, fpRegistersUsed < _countFPRegisters {
+      storage[_countGPRegisters + fpRegistersUsed * _fpRegisterWords] = words[0]
+      fpRegistersUsed += 1
+    } else if words.count == 1, !(arg is _CVarArgPassedAsDouble), gpRegistersUsed < _countGPRegisters {
+      storage[gpRegistersUsed] = words[0]
+      gpRegistersUsed += 1
     } else {
-      if arg is _CVarArgAligned, words.count > 1, _overflow.count % 2 == 1 { _overflow.append(0) }
-      _overflow.append(contentsOf: words)
+      if arg is _CVarArgAligned, words.count > 1, (storage.count - _registerSaveWords) % 2 == 1 { storage.append(0) }
+      storage.append(contentsOf: words)
     }
   }
 
+  @inlinable
   internal func va_list() -> CVaListPointer {
-    // header (24 bytes, padded to 32) + 22 words of register save area + overflow
-    let saveWords = 6 + 8 * 2
-    let total = 32 + (saveWords + _overflow.count) * 8
-    let mem = UnsafeMutableRawPointer.allocate(byteCount: total, alignment: 16)
-    _memory = mem
-    let save = mem + 32
-    let overflow = save + saveWords * 8
-    for i in 0..<saveWords { save.storeBytes(of: 0, toByteOffset: i * 8, as: Int.self) }
-    for (i, w) in _gp.enumerated() { save.storeBytes(of: w, toByteOffset: i * 8, as: Int.self) }
-    for (i, w) in _fp.enumerated() { save.storeBytes(of: w, toByteOffset: 48 + i * 16, as: Int.self) }
-    for (i, w) in _overflow.enumerated() { overflow.storeBytes(of: w, toByteOffset: i * 8, as: Int.self) }
-    // The callee reads from these offsets on; the arguments start the areas.
-    mem.storeBytes(of: UInt32(0), toByteOffset: 0, as: UInt32.self)  // gp_offset
-    mem.storeBytes(of: UInt32(48), toByteOffset: 4, as: UInt32.self) // fp_offset
-    mem.storeBytes(of: overflow, toByteOffset: 8, as: UnsafeMutableRawPointer.self)
-    mem.storeBytes(of: save, toByteOffset: 16, as: UnsafeMutableRawPointer.self)
-    return CVaListPointer(_fromUnsafeMutablePointer: mem)
+    let save = storage._baseAddressIfContiguous
+    header.reg_save_area = save
+    header.overflow_arg_area = save.map { $0 + _registerSaveWords }
+    return CVaListPointer(_fromUnsafeMutablePointer: UnsafeMutableRawPointer(Builtin.addressof(&header)))
   }
-
-  deinit { _memory?.deallocate() }
 }
 
 /// Calls `body` with a va_list holding `args`, valid only during the call.

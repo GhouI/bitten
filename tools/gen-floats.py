@@ -268,6 +268,8 @@ $FIELDS
     _value = Builtin.int_copysign_$FP(mag._value, sign._value)
   }
 
+  /// Where inlined rounding goes for a rule it does not know.
+  @usableFromInline internal mutating func _roundSlowPath(_ rule: FloatingPointRoundingRule) { round(rule) }
   @inlinable public mutating func round(_ rule: FloatingPointRoundingRule) {
     switch rule {
     case .toNearestOrAwayFromZero: _value = Builtin.int_round_$FP(_value)

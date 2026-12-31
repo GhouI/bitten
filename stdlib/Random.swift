@@ -21,15 +21,19 @@ extension RandomNumberGenerator {
     return result
   }
 
-  /// A uniform value in 0..<upperBound (rejection sampling, no modulo bias).
+  /// A uniform value in 0..<upperBound: the high half of a random number
+  /// times the bound, drawn again for the few low halves that would favour
+  /// some values (Lemire, arXiv 1805.10941). Programs with a generator of
+  /// their own rely on getting the same numbers from it.
   @inlinable
   public mutating func next<T: FixedWidthInteger & UnsignedInteger>(upperBound: T) -> T {
     _precondition(upperBound != 0, "upperBound cannot be zero.")
-    let limit = T.max - T.max % upperBound
-    while true {
-      let r: T = next()
-      if r < limit || limit == 0 { return r % upperBound }
+    var product = (next() as T).multipliedFullWidth(by: upperBound)
+    if product.low < upperBound {
+      let unfair = (0 &- upperBound) % upperBound
+      while product.low < unfair { product = (next() as T).multipliedFullWidth(by: upperBound) }
     }
+    return product.high
   }
 }
 
@@ -71,41 +75,46 @@ extension FixedWidthInteger {
   }
 }
 
-extension Double {
-  public static func random<T: RandomNumberGenerator>(in range: Range<Double>, using generator: inout T) -> Double {
+extension BinaryFloatingPoint where RawSignificand: FixedWidthInteger {
+  /// As many random bits as the significand holds, over the distance.
+  @inlinable
+  public static func random<T: RandomNumberGenerator>(in range: Range<Self>, using generator: inout T) -> Self {
     _precondition(!range.isEmpty, "Can't get random value with an empty range")
-    _precondition((range.upperBound - range.lowerBound).isFinite, "There is no uniform distribution on an infinite range")
-    // 53 random bits in [0, 1); rounding the product can still land on the
-    // excluded upper bound, so draw again then (as Apple's does).
+    let delta = range.upperBound - range.lowerBound
+    _precondition(delta.isFinite, "There is no uniform distribution on an infinite range")
     while true {
-      let unit = Double(generator.next() >> 11) * (1.0 / 9007199254740992.0)
-      let r = range.lowerBound + unit * (range.upperBound - range.lowerBound)
-      if r < range.upperBound { return r }
+      var bits: RawSignificand = generator.next()
+      if RawSignificand.bitWidth != significandBitCount + 1 { bits &= (1 << (significandBitCount + 1)) - 1 }
+      let value = delta * (Self(bits) * (ulpOfOne / 2)) + range.lowerBound
+      // rounding can still land on the bound that is left out
+      if value != range.upperBound { return value }
     }
   }
-  public static func random(in range: Range<Double>) -> Double {
+  @inlinable
+  public static func random(in range: Range<Self>) -> Self {
     var g = SystemRandomNumberGenerator()
     return random(in: range, using: &g)
   }
-  public static func random<T: RandomNumberGenerator>(in range: ClosedRange<Double>, using generator: inout T) -> Double {
-    let unit = Double(generator.next() >> 11) * (1.0 / 9007199254740991.0) // [0, 1]
-    return range.lowerBound + unit * (range.upperBound - range.lowerBound)
+  @inlinable
+  public static func random<T: RandomNumberGenerator>(in range: ClosedRange<Self>, using generator: inout T) -> Self {
+    let delta = range.upperBound - range.lowerBound
+    _precondition(delta.isFinite, "There is no uniform distribution on an infinite range")
+    let bits: RawSignificand
+    if RawSignificand.bitWidth == significandBitCount + 1 {
+      bits = generator.next()
+      let more: UInt8 = generator.next() & 1
+      if bits == RawSignificand.max && more == 1 { return range.upperBound }
+    } else {
+      let top: RawSignificand = 1 << (significandBitCount + 1)
+      bits = generator.next(upperBound: top + 1)
+      if bits == top { return range.upperBound }
+    }
+    return delta * (Self(bits) * (ulpOfOne / 2)) + range.lowerBound
   }
-  public static func random(in range: ClosedRange<Double>) -> Double {
+  @inlinable
+  public static func random(in range: ClosedRange<Self>) -> Self {
     var g = SystemRandomNumberGenerator()
     return random(in: range, using: &g)
-  }
-}
-
-extension Float {
-  public static func random(in range: Range<Float>) -> Float {
-    while true {
-      let r = Float(Double.random(in: Double(range.lowerBound)..<Double(range.upperBound)))
-      if r < range.upperBound { return r }
-    }
-  }
-  public static func random(in range: ClosedRange<Float>) -> Float {
-    return Float(Double.random(in: Double(range.lowerBound)...Double(range.upperBound)))
   }
 }
 
