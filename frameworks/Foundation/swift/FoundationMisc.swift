@@ -112,3 +112,127 @@ extension NSKeyedUnarchiver {
     return obj as? [DecodedObjectType]
   }
 }
+
+extension FileManager {
+  /// Everything below a folder, one file at a time. The handler is asked
+  /// about each file that cannot be read; false ends the walk.
+  public func enumerator(at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?, options mask: FileManager.DirectoryEnumerationOptions = [],
+                         errorHandler handler: ((URL, Error) -> Bool)? = nil) -> FileManager.DirectoryEnumerator? {
+    guard let handler else { return __enumerator(at: url, includingPropertiesForKeys: keys, options: mask, errorHandler: nil) }
+    return withoutActuallyEscaping(handler) { _ in
+      __enumerator(at: url, includingPropertiesForKeys: keys, options: mask) { handler($0, $1) }
+    }
+  }
+}
+
+extension NSString {
+  public convenience init(format: __shared NSString, _ args: CVarArg...) {
+    self.init(format: format as String, arguments: getVaList(args))
+  }
+  @nonobjc public convenience init(string aString: __shared NSString) { self.init(string: aString as String) }
+  public func appendingFormat(_ format: NSString, _ args: CVarArg...) -> NSString {
+    return withVaList(args) { appending(NSString(format: format as String, arguments: $0) as String) as NSString }
+  }
+}
+extension NSMutableString {
+  public func appendFormat(_ format: NSString, _ args: CVarArg...) {
+    withVaList(args) { append(NSString(format: format as String, arguments: $0) as String) }
+  }
+}
+
+extension Progress {
+  public var estimatedTimeRemaining: TimeInterval? {
+    get { return __estimatedTimeRemaining?.doubleValue }
+    set { __estimatedTimeRemaining = newValue.map { NSNumber(value: $0) } }
+  }
+  public var throughput: Int? {
+    get { return __throughput?.intValue }
+    set { __throughput = newValue.map { NSNumber(value: $0) } }
+  }
+  public var fileTotalCount: Int? {
+    get { return __fileTotalCount?.intValue }
+    set { __fileTotalCount = newValue.map { NSNumber(value: $0) } }
+  }
+  public var fileCompletedCount: Int? {
+    get { return __fileCompletedCount?.intValue }
+    set { __fileCompletedCount = newValue.map { NSNumber(value: $0) } }
+  }
+}
+
+extension URLCache {
+  public convenience init(memoryCapacity: Int, diskCapacity: Int, directory: URL? = nil) {
+    self.init(__memoryCapacity: memoryCapacity, diskCapacity: diskCapacity, directoryURL: directory)
+  }
+}
+
+extension NSExpression {
+  public convenience init(format expressionFormat: __shared String, _ args: CVarArg...) {
+    self.init(format: expressionFormat, arguments: getVaList(args))
+  }
+  public convenience init<Root, Value>(forKeyPath keyPath: KeyPath<Root, Value>) {
+    guard let path = keyPath._kvcKeyPathString else { fatalError("Could not extract a String from KeyPath \(keyPath)") }
+    self.init(forKeyPath: path)
+  }
+}
+
+extension NSCoder {
+  public func decodeArrayOfObjects<DecodedObjectType: NSObject & NSSecureCoding>(ofClass cls: DecodedObjectType.Type,
+                                                                                 forKey key: String) -> [DecodedObjectType]? {
+    return decodeObject(of: [NSArray.self, cls], forKey: key) as? [DecodedObjectType]
+  }
+}
+
+// Codable values in an archive are stored as the property list they encode
+// to.
+extension NSKeyedArchiver {
+  public func encodeEncodable<T: Encodable>(_ value: T, forKey key: String) throws {
+    let data = try PropertyListEncoder().encode([value])
+    let list = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [Any]
+    encode(list?.first, forKey: key)
+  }
+}
+extension NSKeyedUnarchiver {
+  public func decodeTopLevelDecodable<T: Decodable>(_ type: T.Type, forKey key: String) throws -> T? {
+    let kinds: [AnyClass] = [NSArray.self, NSDictionary.self, NSString.self, NSNumber.self, NSData.self, NSDate.self]
+    guard let value = decodeObject(of: kinds, forKey: key) else { return nil }
+    let data = try PropertyListSerialization.data(fromPropertyList: [value], format: .binary, options: 0)
+    return try PropertyListDecoder().decode([T].self, from: data).first
+  }
+  public func decodeDecodable<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
+    do { return try decodeTopLevelDecodable(type, forKey: key) } catch {
+      failWithError(error)
+      return nil
+    }
+  }
+  public static func unarchiveTopLevelObjectWithData(_ data: Data) throws -> Any? { return try __unarchiveTopLevelObject(with: data) }
+}
+
+extension NSItemProvider {
+  public func canLoadObject<T: _ObjectiveCBridgeable>(ofClass: T.Type) -> Bool where T._ObjectiveCType: NSItemProviderReading {
+    return canLoadObject(ofClass: T._ObjectiveCType.self)
+  }
+  public func loadObject<T: _ObjectiveCBridgeable>(ofClass: T.Type, completionHandler: @escaping (T?, Error?) -> Void) -> Progress
+    where T._ObjectiveCType: NSItemProviderReading {
+    return loadObject(ofClass: T._ObjectiveCType.self) { object, error in
+      guard let object = object as? T._ObjectiveCType else { return completionHandler(nil, error) }
+      var value: T?
+      T._forceBridgeFromObjectiveC(object, result: &value)
+      completionHandler(value, error)
+    }
+  }
+}
+
+extension Bundle {
+  public func localizedString(forKey key: String, value: String?, table tableName: String?,
+                              localizations: [Locale.Language]) -> String {
+    return __localizedString(forKey: key, value: value, table: tableName, localizations: localizations.map { language in
+      [language.languageCode?.identifier, language.script?.identifier, language.region?.identifier].compactMap { $0 }.joined(separator: "-")
+    })
+  }
+}
+
+extension UndoManager {
+  public func _setActionNameLocalizedStringResource(_ resource: LocalizedStringResource?) {
+    setActionName(resource.map { String(localized: $0) } ?? "")
+  }
+}

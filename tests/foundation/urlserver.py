@@ -23,6 +23,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def body(self):
+        if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
+            b = b""
+            while n := int(self.rfile.readline().split(b";")[0], 16):
+                b += self.rfile.read(n)
+                self.rfile.readline()
+            self.rfile.readline()
+            return b
         n = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(n) if n else b""
 
@@ -100,6 +107,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         b = self.body()
         if self.path == "/echo":
             self.send(200, b, [("Content-Type", self.headers.get("Content-Type") or "")])
+        elif self.path == "/how":
+            how = "chunked" if self.headers.get("Transfer-Encoding") else "length " + self.headers.get("Content-Length", "none")
+            self.send(200, how.encode() + b":" + b)
+        elif self.path == "/again":
+            self.send(307, b"", [("Location", "/how")])
         elif self.path == "/seeother":
             self.send(303, b"", [("Location", "/method")])
         else:

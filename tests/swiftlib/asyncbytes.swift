@@ -136,6 +136,29 @@ func asyncbytesCompare(_ got: [String]) -> Int {
 }
 
 #if !os(Linux)
+/// A pipe's bytes arrive as they are written, and a cancelled reader stops
+/// though the pipe stays open.
+func pipeCases() async -> Int {
+  let pipe = Pipe()
+  var bytes = pipe.fileHandleForReading.bytes.makeAsyncIterator()
+  do {
+    for round in 0..<3 {
+      pipe.fileHandleForWriting.write(Data([UInt8(round), 77]))
+      guard try await bytes.next() == UInt8(round), try await bytes.next() == 77 else { print("asyncbytes: wrong bytes"); return 1 }
+    }
+  } catch { print("asyncbytes: pipe \(error)"); return 1 }
+  let idle = Pipe()
+  let reader = Task { () -> String in
+    do { for try await _ in idle.fileHandleForReading.bytes {}; return "end" } catch is CancellationError { return "cancelled" } catch { return "\(error)" }
+  }
+  try? await Task.sleep(nanoseconds: 100_000_000)
+  reader.cancel()
+  let how = await reader.value
+  idle.fileHandleForWriting.closeFile()
+  guard how == "cancelled" || how == "end" else { print("asyncbytes: cancelled reader said \(how)"); return 1 }
+  return 0
+}
+
 func streamingCases() async -> Int {
   let server = Process(), portPipe = Pipe(), inputPipe = Pipe()
   server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -216,7 +239,7 @@ public func asyncbytesStart() {
     #if os(Linux)
     asyncbytesFinish(local)
     #else
-    asyncbytesFinish(local + (await streamingCases()))
+    asyncbytesFinish(local + (await pipeCases()) + (await streamingCases()))
     #endif
   }
 }

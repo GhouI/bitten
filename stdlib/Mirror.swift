@@ -1,5 +1,5 @@
 // Mirror and the types around it: CustomReflectable, KeyValuePairs, and the
-// type-erased AnyCollection that holds a mirror's children. Reflection of
+// mirrors themselves, whose children are an AnyCollection. Reflection of
 // stored properties comes from the runtime (src/frameworks/swift/
 // reflection.c); custom mirrors come from CustomReflectable.
 
@@ -84,146 +84,6 @@ extension KeyValuePairs: RandomAccessCollection {
   }
 }
 
-// MARK: - AnyCollection
-
-@usableFromInline
-internal protocol _AnyIndexBox: AnyObject {
-  var _typeID: ObjectIdentifier { get }
-  func _unbox<T: Comparable>() -> T?
-  func _isEqual(to rhs: _AnyIndexBox) -> Bool
-  func _isLess(than rhs: _AnyIndexBox) -> Bool
-}
-
-@_fixed_layout
-@usableFromInline
-internal final class _IndexBox<BaseIndex: Comparable>: _AnyIndexBox {
-  @usableFromInline internal var _base: BaseIndex
-  @inlinable internal init(_base: BaseIndex) { self._base = _base }
-  @inlinable internal func _unsafeUnbox(_ other: _AnyIndexBox) -> BaseIndex {
-    return unsafeDowncast(other, to: _IndexBox.self)._base
-  }
-  @inlinable internal var _typeID: ObjectIdentifier { return ObjectIdentifier(type(of: self)) }
-  @inlinable internal func _unbox<T: Comparable>() -> T? { return (self as _AnyIndexBox as? _IndexBox<T>)?._base }
-  @inlinable internal func _isEqual(to rhs: _AnyIndexBox) -> Bool { return _base == _unsafeUnbox(rhs) }
-  @inlinable internal func _isLess(than rhs: _AnyIndexBox) -> Bool { return _base < _unsafeUnbox(rhs) }
-}
-
-@frozen
-public struct AnyIndex {
-  @usableFromInline internal var _box: _AnyIndexBox
-  @inlinable public init<BaseIndex: Comparable>(_ base: BaseIndex) { self._box = _IndexBox(_base: base) }
-  @inlinable internal init(_box: _AnyIndexBox) { self._box = _box }
-  @inlinable internal var _typeID: ObjectIdentifier { return _box._typeID }
-}
-
-extension AnyIndex: Comparable {
-  @inlinable public static func == (lhs: AnyIndex, rhs: AnyIndex) -> Bool {
-    _precondition(lhs._typeID == rhs._typeID, "Base index types differ")
-    return lhs._box._isEqual(to: rhs._box)
-  }
-  @inlinable public static func < (lhs: AnyIndex, rhs: AnyIndex) -> Bool {
-    _precondition(lhs._typeID == rhs._typeID, "Base index types differ")
-    return lhs._box._isLess(than: rhs._box)
-  }
-}
-
-/// The erased collection's operations; _CollectionBox implements them over
-/// a concrete collection.
-@_fixed_layout
-@usableFromInline
-internal class _AnyCollectionBox<Element> {
-  @inlinable internal init() {}
-  @inlinable deinit {}
-  @usableFromInline internal var _startIndex: _AnyIndexBox { Builtin.unreachable() }
-  @usableFromInline internal var _endIndex: _AnyIndexBox { Builtin.unreachable() }
-  @usableFromInline internal subscript(position: _AnyIndexBox) -> Element { Builtin.unreachable() }
-  @usableFromInline internal func _index(after i: _AnyIndexBox) -> _AnyIndexBox { Builtin.unreachable() }
-  @usableFromInline internal var _count: Int { Builtin.unreachable() }
-  @usableFromInline internal func _makeIterator() -> AnyIterator<Element> { Builtin.unreachable() }
-}
-
-@usableFromInline
-internal final class _CollectionBox<S: Collection>: _AnyCollectionBox<S.Element> {
-  @usableFromInline internal var _base: S
-  @usableFromInline internal init(_base: S) {
-    self._base = _base
-    super.init()
-  }
-  @usableFromInline internal func _unbox(_ position: _AnyIndexBox) -> S.Index {
-    return unsafeDowncast(position, to: _IndexBox<S.Index>.self)._base
-  }
-  @usableFromInline override internal var _startIndex: _AnyIndexBox { return _IndexBox(_base: _base.startIndex) }
-  @usableFromInline override internal var _endIndex: _AnyIndexBox { return _IndexBox(_base: _base.endIndex) }
-  @usableFromInline override internal subscript(position: _AnyIndexBox) -> S.Element { return _base[_unbox(position)] }
-  @usableFromInline override internal func _index(after i: _AnyIndexBox) -> _AnyIndexBox {
-    return _IndexBox(_base: _base.index(after: _unbox(i)))
-  }
-  @usableFromInline override internal var _count: Int { return _base.count }
-  @usableFromInline override internal func _makeIterator() -> AnyIterator<S.Element> {
-    var it = _base.makeIterator()
-    return AnyIterator { it.next() }
-  }
-}
-
-/// An erased iterator. The compiled layout of these types is public: programs
-/// make the boxes themselves, from code inlined into them.
-@frozen
-public struct AnyIterator<Element> {
-  @usableFromInline internal let _box: _AnyIteratorBoxBase<Element>
-  @inlinable public init<I: IteratorProtocol>(_ base: I) where I.Element == Element { self._box = _IteratorBox(base) }
-  @inlinable public init(_ body: @escaping () -> Element?) { self._box = _IteratorBox(_ClosureBasedIterator(body)) }
-  @inlinable internal init(_box: _AnyIteratorBoxBase<Element>) { self._box = _box }
-}
-extension AnyIterator: IteratorProtocol, Sequence {
-  @inlinable public func next() -> Element? { return _box.next() }
-}
-
-@usableFromInline
-@frozen
-internal struct _ClosureBasedIterator<Element>: IteratorProtocol {
-  @usableFromInline internal let _body: () -> Element?
-  @inlinable internal init(_ body: @escaping () -> Element?) { self._body = body }
-  @inlinable internal func next() -> Element? { return _body() }
-}
-
-@_fixed_layout
-@usableFromInline
-internal class _AnyIteratorBoxBase<Element>: IteratorProtocol {
-  @inlinable internal init() {}
-  @inlinable deinit {}
-  @inlinable internal func next() -> Element? { Builtin.unreachable() }
-}
-
-@_fixed_layout
-@usableFromInline
-internal final class _IteratorBox<Base: IteratorProtocol>: _AnyIteratorBoxBase<Base.Element> {
-  @usableFromInline internal var _base: Base
-  @inlinable internal init(_ base: Base) { self._base = base }
-  @inlinable deinit {}
-  @inlinable internal override func next() -> Base.Element? { return _base.next() }
-}
-
-@frozen
-public struct AnyCollection<Element> {
-  @usableFromInline internal let _box: _AnyCollectionBox<Element>
-  @inlinable internal init(_box: _AnyCollectionBox<Element>) { self._box = _box }
-  public init<C: Collection>(_ base: C) where C.Element == Element { self._box = _CollectionBox(_base: base) }
-  public init(_ other: AnyCollection<Element>) { self._box = other._box }
-}
-
-extension AnyCollection: Collection {
-  public typealias Index = AnyIndex
-  public typealias Indices = DefaultIndices<AnyCollection>
-  public typealias SubSequence = Slice<AnyCollection>
-  public typealias Iterator = AnyIterator<Element>
-  @inlinable public var startIndex: Index { return AnyIndex(_box: _box._startIndex) }
-  @inlinable public var endIndex: Index { return AnyIndex(_box: _box._endIndex) }
-  @inlinable public subscript(position: Index) -> Element { return _box[position._box] }
-  @inlinable public func index(after i: Index) -> Index { return AnyIndex(_box: _box._index(after: i._box)) }
-  @inlinable public var count: Int { return _box._count }
-  @inlinable public __consuming func makeIterator() -> Iterator { return _box._makeIterator() }
-}
-
 // MARK: - Mirror
 
 public protocol CustomReflectable {
@@ -260,10 +120,10 @@ public struct Mirror {
   public let displayStyle: DisplayStyle?
   internal let _superclassMirror: () -> Mirror?
 
-  internal init(subjectType: Any.Type, children: [Child], displayStyle: DisplayStyle?,
+  internal init(subjectType: Any.Type, children: Children, displayStyle: DisplayStyle?,
                 superclassMirror: @escaping () -> Mirror? = { nil }) {
     self.subjectType = subjectType
-    self.children = AnyCollection(children)
+    self.children = children
     self.displayStyle = displayStyle
     self._superclassMirror = superclassMirror
   }
@@ -313,7 +173,7 @@ public struct Mirror {
     }
     if style == .optional {
       // An optional's child is its wrapped value.
-      let m = Mirror(subjectType: subjectType, children: [], displayStyle: .optional)
+      let m = Mirror(subjectType: subjectType, children: Children([]), displayStyle: .optional)
       return m
     }
     if style == .enum {
@@ -321,7 +181,7 @@ public struct Mirror {
         guard let p = _enumPayload(subject as! T) else { return [] }
         return [(label: p.label, value: p.value)]
       }
-      return Mirror(subjectType: subjectType, children: _openExistential(subjectType, do: payload), displayStyle: style)
+      return Mirror(subjectType: subjectType, children: Children(_openExistential(subjectType, do: payload)), displayStyle: style)
     }
     var kids = _openExistential(subjectType, do: children)
     if style == .tuple {
@@ -330,23 +190,22 @@ public struct Mirror {
     }
     if style == .class, let sup = _bitten_class_superclass(subjectType) {
       let superMirror = { () -> Mirror? in Mirror._reflect(subject, as: sup) }
-      return Mirror(subjectType: subjectType, children: kids, displayStyle: style, superclassMirror: superMirror)
+      return Mirror(subjectType: subjectType, children: Children(kids), displayStyle: style, superclassMirror: superMirror)
     }
-    return Mirror(subjectType: subjectType, children: kids, displayStyle: style)
+    return Mirror(subjectType: subjectType, children: Children(kids), displayStyle: style)
   }
 
   public init<Subject, C: Collection>(_ subject: Subject, children: C, displayStyle: DisplayStyle? = nil,
                                       ancestorRepresentation: AncestorRepresentation = .generated)
   where C.Element == Child {
-    self.init(subjectType: Subject.self, children: Array(children), displayStyle: displayStyle,
+    self.init(subjectType: Subject.self, children: Children(children), displayStyle: displayStyle,
               superclassMirror: Mirror._ancestor(subject, ancestorRepresentation))
   }
 
   public init<Subject, C: Collection>(_ subject: Subject, unlabeledChildren: C, displayStyle: DisplayStyle? = nil,
                                       ancestorRepresentation: AncestorRepresentation = .generated) {
-    var kids: [Child] = []
-    for c in unlabeledChildren { kids.append((label: nil, value: c)) }
-    self.init(subjectType: Subject.self, children: kids, displayStyle: displayStyle,
+    let kids = unlabeledChildren.lazy.map { (label: String?.none, value: $0 as Any) }
+    self.init(subjectType: Subject.self, children: Children(kids), displayStyle: displayStyle,
               superclassMirror: Mirror._ancestor(subject, ancestorRepresentation))
   }
 
@@ -354,7 +213,7 @@ public struct Mirror {
                        ancestorRepresentation: AncestorRepresentation = .generated) {
     var kids: [Child] = []
     for (k, v) in children { kids.append((label: k, value: v)) }
-    self.init(subjectType: Subject.self, children: kids, displayStyle: displayStyle,
+    self.init(subjectType: Subject.self, children: Children(kids), displayStyle: displayStyle,
               superclassMirror: Mirror._ancestor(subject, ancestorRepresentation))
   }
 

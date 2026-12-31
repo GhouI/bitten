@@ -604,11 +604,11 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # dylibs (errno into _errno, the signal constants into _signal, both in
 # macOS 14) are hidden from older targets by $ld$hide directives.
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
-                  coregraphics darwin formatstyle formatters listformatter \
+                  coregraphics darwin formatstyle formatters geometry listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
                   regressions scrollbars storekit swiftui swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
-SWLIB_MACOS_15 := conc2behaviour conc3behaviour langbehaviour std2behaviour std3behaviour
+SWLIB_MACOS_15 := conc2behaviour conc3behaviour fnd2behaviour langbehaviour std2behaviour std3behaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
 # Besides the overlays a test links Foundation and Combine, or nothing more
 # when it is about what lies below them, or what SWLIB_LIBS_NAME says.
@@ -624,6 +624,7 @@ SWLIB_LIBS_appkititems := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(APPKIT
 SWLIB_LIBS_charts := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,Combine) $(call swift_fw_lib,SwiftUI) $(call swift_fw_lib,Charts)
 SWLIB_LIBS_coretext := $(FOUNDATION)
 SWLIB_LIBS_cryptokit := $(FOUNDATION) $(call swift_fw_lib,CryptoKit)
+SWLIB_LIBS_cryptovectors := $(SWLIB_LIBS_cryptokit)
 SWLIB_LIBS_handoff := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)
 SWLIB_LIBS_livetext := $(FOUNDATION) $(FOUNDATION_COMBINE) $(APPKIT) $(call swift_fw_lib,Accessibility) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_locobs := $(FOUNDATION) $(FOUNDATION_COMBINE) $(call overlay_lib,Observation)

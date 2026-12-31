@@ -776,9 +776,11 @@ NSExceptionName const NSInvalidUnarchiveOperationException = @"NSInvalidUnarchiv
     if (_status != NSStreamStatusOpen && _status != NSStreamStatusAtEnd) return -1;
     if (_file) {
         size_t n = fread(buffer, 1, len, _file);
+        int failure = errno;
         if (n == 0 && feof(_file)) _status = NSStreamStatusAtEnd;
         if (n == 0 && ferror(_file)) {
             _status = NSStreamStatusError;
+            _error = [NSError errorWithDomain:NSPOSIXErrorDomain code:failure userInfo:nil];
             return -1;
         }
         return (NSInteger)n;

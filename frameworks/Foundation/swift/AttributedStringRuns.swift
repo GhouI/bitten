@@ -29,7 +29,6 @@ extension AttributedString {
 
   public var runs: Runs { return Runs(self, 0, _string.count) }
 
-  @frozen
   public struct Runs: BidirectionalCollection, Equatable, CustomStringConvertible, @unchecked Sendable {
     public struct Index: Comparable, Hashable, Strideable, Sendable {
       internal let _i: Int
@@ -92,63 +91,6 @@ extension AttributedString {
     public static func == (a: Runs, b: Runs) -> Bool { return a._runs == b._runs }
   }
 
-  @dynamicMemberLookup
-  public struct Run: Equatable, CustomStringConvertible, @unchecked Sendable {
-    internal let _attributes: _Attributes
-    public let range: Range<AttributedString.Index>
-    internal init(_attributes: _Attributes, range: Range<AttributedString.Index>) {
-      self._attributes = _attributes
-      self.range = range
-    }
-    public var attributes: AttributeContainer {
-      var c = AttributeContainer()
-      c._storage = _attributes
-      return c
-    }
-    public subscript<K: AttributedStringKey>(_ key: K.Type) -> K.Value? {
-      return _attributes[K.name]?.base as? K.Value
-    }
-    public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeDynamicLookup, K>) -> K.Value? {
-      return self[K.self]
-    }
-    public subscript<S: AttributeScope>(dynamicMember keyPath: KeyPath<AttributeScopes, S.Type>) -> ScopedAttributeContainer<S> {
-      return ScopedAttributeContainer(_attributes)
-    }
-    public var description: String { return _describeContainer(_attributes) }
-    public static func == (a: Run, b: Run) -> Bool { return a.range == b.range && a._attributes == b._attributes }
-  }
-
-  /// The runs of one attribute's values: (value, range) with adjacent equal
-  /// values joined.
-  public struct AttributesSlice1<T: AttributedStringKey>: BidirectionalCollection, @unchecked Sendable {
-    public typealias Element = (T.Value?, Range<AttributedString.Index>)
-    public typealias Index = Int
-    internal let _items: [(attrs: _Attributes, range: Range<AttributedString.Index>)]
-    internal init(_ runs: Runs) { _items = runs._grouped([T.name]) }
-    public var startIndex: Int { return 0 }
-    public var endIndex: Int { return _items.count }
-    public func index(after i: Int) -> Int { return i + 1 }
-    public func index(before i: Int) -> Int { return i - 1 }
-    public subscript(position: Int) -> Element {
-      let item = _items[position]
-      return (item.attrs[T.name]?.base as? T.Value, item.range)
-    }
-  }
-  public struct AttributesSlice2<T: AttributedStringKey, U: AttributedStringKey>: BidirectionalCollection, @unchecked Sendable {
-    public typealias Element = (T.Value?, U.Value?, Range<AttributedString.Index>)
-    public typealias Index = Int
-    internal let _items: [(attrs: _Attributes, range: Range<AttributedString.Index>)]
-    internal init(_ runs: Runs) { _items = runs._grouped([T.name, U.name]) }
-    public var startIndex: Int { return 0 }
-    public var endIndex: Int { return _items.count }
-    public func index(after i: Int) -> Int { return i + 1 }
-    public func index(before i: Int) -> Int { return i - 1 }
-    public subscript(position: Int) -> Element {
-      let item = _items[position]
-      return (item.attrs[T.name]?.base as? T.Value, item.attrs[U.name]?.base as? U.Value, item.range)
-    }
-  }
-
   // ---- transforming and replacing attributes ----
 
   public struct SingleAttributeTransformer<T: AttributedStringKey> {
@@ -188,6 +130,53 @@ extension AttributedString {
     _ k: KeyPath<AttributeDynamicLookup, K>, _ c: (inout SingleAttributeTransformer<K>) -> Void
   ) -> AttributedString {
     return transformingAttributes(K.self, c)
+  }
+
+  private func _transforming(_ names: [String], _ c: ([AnyHashable?], Range<Index>) -> [(name: String, value: AnyHashable?)]) -> AttributedString {
+    var copy = self
+    for (attrs, range) in runs._grouped(names) {
+      let lo = _offset(range.lowerBound), hi = _offset(range.upperBound)
+      for (name, value) in c(names.map { attrs[$0] }, range) { copy._set(name, value, lo, hi) }
+    }
+    return copy
+  }
+  private static func _result<K: AttributedStringKey>(_ t: SingleAttributeTransformer<K>) -> [(name: String, value: AnyHashable?)] {
+    guard let r = t._replacement else { return [(K.name, t._value)] }
+    return [(K.name, nil), (r.name, r.value)]
+  }
+  public func transformingAttributes<K1: AttributedStringKey, K2: AttributedStringKey>(
+    _ k: K1.Type, _ k2: K2.Type, _ c: (inout SingleAttributeTransformer<K1>, inout SingleAttributeTransformer<K2>) -> Void
+  ) -> AttributedString {
+    return _transforming([K1.name, K2.name]) { v, range in
+      var a = SingleAttributeTransformer<K1>(range: range, _value: v[0], _replacement: nil)
+      var b = SingleAttributeTransformer<K2>(range: range, _value: v[1], _replacement: nil)
+      c(&a, &b)
+      return AttributedString._result(a) + AttributedString._result(b)
+    }
+  }
+  public func transformingAttributes<K1: AttributedStringKey, K2: AttributedStringKey>(
+    _ k: KeyPath<AttributeDynamicLookup, K1>, _ k2: KeyPath<AttributeDynamicLookup, K2>,
+    _ c: (inout SingleAttributeTransformer<K1>, inout SingleAttributeTransformer<K2>) -> Void
+  ) -> AttributedString {
+    return transformingAttributes(K1.self, K2.self, c)
+  }
+  public func transformingAttributes<K1: AttributedStringKey, K2: AttributedStringKey, K3: AttributedStringKey>(
+    _ k: K1.Type, _ k2: K2.Type, _ k3: K3.Type,
+    _ c: (inout SingleAttributeTransformer<K1>, inout SingleAttributeTransformer<K2>, inout SingleAttributeTransformer<K3>) -> Void
+  ) -> AttributedString {
+    return _transforming([K1.name, K2.name, K3.name]) { v, range in
+      var a = SingleAttributeTransformer<K1>(range: range, _value: v[0], _replacement: nil)
+      var b = SingleAttributeTransformer<K2>(range: range, _value: v[1], _replacement: nil)
+      var d = SingleAttributeTransformer<K3>(range: range, _value: v[2], _replacement: nil)
+      c(&a, &b, &d)
+      return AttributedString._result(a) + AttributedString._result(b) + AttributedString._result(d)
+    }
+  }
+  public func transformingAttributes<K1: AttributedStringKey, K2: AttributedStringKey, K3: AttributedStringKey>(
+    _ k: KeyPath<AttributeDynamicLookup, K1>, _ k2: KeyPath<AttributeDynamicLookup, K2>, _ k3: KeyPath<AttributeDynamicLookup, K3>,
+    _ c: (inout SingleAttributeTransformer<K1>, inout SingleAttributeTransformer<K2>, inout SingleAttributeTransformer<K3>) -> Void
+  ) -> AttributedString {
+    return transformingAttributes(K1.self, K2.self, K3.self, c)
   }
 
   internal func _uniformRaw(_ name: String, _ lo: Int, _ hi: Int) -> AnyHashable? {
@@ -289,5 +278,86 @@ extension AttributedStringProtocol {
     guard let r = base.range(of: String(stringToFind), options: options,
                              range: startIndex._i..<endIndex._i, locale: locale) else { return nil }
     return AttributedString.Index(r.lowerBound)..<AttributedString.Index(r.upperBound)
+  }
+}
+
+extension AttributedString.Runs {
+  @dynamicMemberLookup
+  public struct Run: Equatable, CustomStringConvertible, @unchecked Sendable {
+    internal let _attributes: _Attributes
+    public let range: Range<AttributedString.Index>
+    internal init(_attributes: _Attributes, range: Range<AttributedString.Index>) {
+      self._attributes = _attributes
+      self.range = range
+    }
+    public var attributes: AttributeContainer {
+      var c = AttributeContainer()
+      c._storage = _attributes
+      return c
+    }
+    public subscript<K: AttributedStringKey>(_ key: K.Type) -> K.Value? {
+      return _attributes[K.name]?.base as? K.Value
+    }
+    public subscript<K: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeDynamicLookup, K>) -> K.Value? {
+      return self[K.self]
+    }
+    public subscript<S: AttributeScope>(dynamicMember keyPath: KeyPath<AttributeScopes, S.Type>) -> ScopedAttributeContainer<S> {
+      return ScopedAttributeContainer(_attributes)
+    }
+    public var description: String { return _describeContainer(_attributes) }
+    public static func == (a: Run, b: Run) -> Bool { return a.range == b.range && a._attributes == b._attributes }
+  }
+
+  /// The runs of one attribute's values: (value, range) with adjacent equal
+  /// values joined.
+  public struct AttributesSlice1<T: AttributedStringKey>: BidirectionalCollection, @unchecked Sendable {
+    public typealias Element = (T.Value?, Range<AttributedString.Index>)
+    public typealias Index = Int
+    internal let _items: [(attrs: _Attributes, range: Range<AttributedString.Index>)]
+    internal init(_ runs: AttributedString.Runs) { _items = runs._grouped([T.name]) }
+    public struct Iterator: IteratorProtocol {
+      internal var _slice: AttributesSlice1
+      internal var _at = 0
+      public mutating func next() -> Element? {
+        guard _at < _slice.endIndex else { return nil }
+        defer { _at += 1 }
+        return _slice[_at]
+      }
+      public typealias Element = (T.Value?, Range<AttributedString.Index>)
+    }
+    public func makeIterator() -> Iterator { return Iterator(_slice: self) }
+    public var startIndex: Int { return 0 }
+    public var endIndex: Int { return _items.count }
+    public func index(after i: Int) -> Int { return i + 1 }
+    public func index(before i: Int) -> Int { return i - 1 }
+    public subscript(position: Int) -> Element {
+      let item = _items[position]
+      return (item.attrs[T.name]?.base as? T.Value, item.range)
+    }
+  }
+  public struct AttributesSlice2<T: AttributedStringKey, U: AttributedStringKey>: BidirectionalCollection, @unchecked Sendable {
+    public typealias Element = (T.Value?, U.Value?, Range<AttributedString.Index>)
+    public typealias Index = Int
+    internal let _items: [(attrs: _Attributes, range: Range<AttributedString.Index>)]
+    internal init(_ runs: AttributedString.Runs) { _items = runs._grouped([T.name, U.name]) }
+    public struct Iterator: IteratorProtocol {
+      internal var _slice: AttributesSlice2
+      internal var _at = 0
+      public mutating func next() -> Element? {
+        guard _at < _slice.endIndex else { return nil }
+        defer { _at += 1 }
+        return _slice[_at]
+      }
+      public typealias Element = (T.Value?, U.Value?, Range<AttributedString.Index>)
+    }
+    public func makeIterator() -> Iterator { return Iterator(_slice: self) }
+    public var startIndex: Int { return 0 }
+    public var endIndex: Int { return _items.count }
+    public func index(after i: Int) -> Int { return i + 1 }
+    public func index(before i: Int) -> Int { return i - 1 }
+    public subscript(position: Int) -> Element {
+      let item = _items[position]
+      return (item.attrs[T.name]?.base as? T.Value, item.attrs[U.name]?.base as? U.Value, item.range)
+    }
   }
 }

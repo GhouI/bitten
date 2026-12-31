@@ -1,6 +1,6 @@
 // Sequence and Collection algorithms beyond the core: prefix and drop
 // while a predicate holds, prefix tests, lexicographic order, counting,
-// unfolding sequences, type-erased sequences, and comparison of tuples.
+// unfolding sequences, and comparison of tuples.
 // The structs are @frozen with Apple's stored properties, since programs
 // inline their iteration.
 
@@ -254,81 +254,6 @@ public func sequence<T>(first: T, next: @escaping (T) -> T?) -> UnfoldFirstSeque
 @inlinable
 public func sequence<T, State>(state: State, next: @escaping (inout State) -> T?) -> UnfoldSequence<T, State> {
   return UnfoldSequence(_state: state, _next: next)
-}
-
-// MARK: - AnySequence
-
-@frozen
-public struct AnySequence<Element> {
-  @usableFromInline internal let _box: _AnySequenceBox<Element>
-  @inlinable public init<I: IteratorProtocol>(_ makeUnderlyingIterator: @escaping () -> I) where I.Element == Element {
-    self.init(_ClosureBasedSequence(makeUnderlyingIterator))
-  }
-  @inlinable public init<S: Sequence>(_ base: S) where S.Element == Element { self._box = _SequenceBox(_base: base) }
-  @inlinable internal init(_box: _AnySequenceBox<Element>) { self._box = _box }
-}
-extension AnySequence: Sequence {
-  public typealias Iterator = AnyIterator<Element>
-  @inlinable public __consuming func makeIterator() -> Iterator { return _box._makeIterator() }
-  @inlinable public var underestimatedCount: Int { return _box._underestimatedCount }
-  @inlinable public func map<T>(_ transform: (Element) throws -> T) rethrows -> [T] { return try _box._map(transform) }
-  @inlinable public func filter(_ isIncluded: (Element) throws -> Bool) rethrows -> [Element] { return try _box._filter(isIncluded) }
-  @inlinable public func forEach(_ body: (Element) throws -> Void) rethrows { return try _box._forEach(body) }
-}
-
-@usableFromInline
-@frozen
-internal struct _ClosureBasedSequence<Iterator: IteratorProtocol>: Sequence {
-  @usableFromInline internal var _makeUnderlyingIterator: () -> Iterator
-  @inlinable internal init(_ makeUnderlyingIterator: @escaping () -> Iterator) { self._makeUnderlyingIterator = makeUnderlyingIterator }
-  @inlinable internal func makeIterator() -> Iterator { return _makeUnderlyingIterator() }
-}
-
-/// The erased sequence's operations; _SequenceBox implements them over a
-/// concrete one, which may have better ways than the general.
-@_fixed_layout
-@usableFromInline
-internal class _AnySequenceBox<Element> {
-  @inlinable internal init() {}
-  @inlinable deinit {}
-  @inlinable internal func _makeIterator() -> AnyIterator<Element> { Builtin.unreachable() }
-  @inlinable internal var _underestimatedCount: Int { Builtin.unreachable() }
-  @inlinable internal func _map<T>(_ transform: (Element) throws -> T) rethrows -> [T] { Builtin.unreachable() }
-  @inlinable internal func _filter(_ isIncluded: (Element) throws -> Bool) rethrows -> [Element] { Builtin.unreachable() }
-  @inlinable internal func _forEach(_ body: (Element) throws -> Void) rethrows { Builtin.unreachable() }
-  @inlinable internal func __customContainsEquatableElement(_ element: Element) -> Bool? { Builtin.unreachable() }
-  @inlinable internal func __copyToContiguousArray() -> ContiguousArray<Element> { Builtin.unreachable() }
-  @inlinable internal func _dropFirst(_ n: Int) -> _AnySequenceBox<Element> { Builtin.unreachable() }
-  @inlinable internal func _drop(while predicate: (Element) throws -> Bool) rethrows -> _AnySequenceBox<Element> { Builtin.unreachable() }
-  @inlinable internal func _dropLast(_ n: Int) -> [Element] { Builtin.unreachable() }
-  @inlinable internal func _prefix(_ maxLength: Int) -> _AnySequenceBox<Element> { Builtin.unreachable() }
-  @inlinable internal func _prefix(while predicate: (Element) throws -> Bool) rethrows -> [Element] { Builtin.unreachable() }
-  @inlinable internal func _suffix(_ maxLength: Int) -> [Element] { Builtin.unreachable() }
-}
-
-@_fixed_layout
-@usableFromInline
-internal final class _SequenceBox<S: Sequence>: _AnySequenceBox<S.Element> {
-  @usableFromInline internal var _base: S
-  @inlinable internal init(_base: S) { self._base = _base }
-  @inlinable deinit {}
-  @inlinable internal override func _makeIterator() -> AnyIterator<S.Element> { return AnyIterator(_base.makeIterator()) }
-  @inlinable internal override var _underestimatedCount: Int { return _base.underestimatedCount }
-  @inlinable internal override func _map<T>(_ transform: (S.Element) throws -> T) rethrows -> [T] { return try _base.map(transform) }
-  @inlinable internal override func _filter(_ isIncluded: (S.Element) throws -> Bool) rethrows -> [S.Element] { return try _base.filter(isIncluded) }
-  @inlinable internal override func _forEach(_ body: (S.Element) throws -> Void) rethrows { return try _base.forEach(body) }
-  @inlinable internal override func __customContainsEquatableElement(_ element: S.Element) -> Bool? {
-    return _base._customContainsEquatableElement(element)
-  }
-  @inlinable internal override func __copyToContiguousArray() -> ContiguousArray<S.Element> { return _base._copyToContiguousArray() }
-  @inlinable internal override func _dropFirst(_ n: Int) -> _AnySequenceBox<S.Element> { return _SequenceBox<DropFirstSequence<S>>(_base: _base.dropFirst(n)) }
-  @inlinable internal override func _drop(while predicate: (S.Element) throws -> Bool) rethrows -> _AnySequenceBox<S.Element> {
-    return _SequenceBox<DropWhileSequence<S>>(_base: try _base.drop(while: predicate))
-  }
-  @inlinable internal override func _dropLast(_ n: Int) -> [S.Element] { return _base.dropLast(n) }
-  @inlinable internal override func _prefix(_ maxLength: Int) -> _AnySequenceBox<S.Element> { return _SequenceBox<PrefixSequence<S>>(_base: _base.prefix(maxLength)) }
-  @inlinable internal override func _prefix(while predicate: (S.Element) throws -> Bool) rethrows -> [S.Element] { return try _base.prefix(while: predicate) }
-  @inlinable internal override func _suffix(_ maxLength: Int) -> [S.Element] { return _base.suffix(maxLength) }
 }
 
 // MARK: - tuple comparison (arities 2 through 6, as Apple's library has)

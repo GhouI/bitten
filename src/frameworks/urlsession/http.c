@@ -209,6 +209,12 @@ static size_t on_read(char *b, size_t size, size_t n, void *ud) {
     return fread(b, size, n, x->upload);
 }
 
+static size_t on_stream_read(char *b, size_t size, size_t n, void *ud) {
+    struct xfer *x = ud;
+    int64_t got = x->cb->body(x->cb->ctx, b, size * n);
+    return got < 0 ? 0x10000000 /* CURL_READFUNC_ABORT */ : (size_t)got;
+}
+
 static long ssl_version_option(uint16_t min, uint16_t max) {
     long v = 1; /* CURL_SSLVERSION_TLSv1 */
     switch (min) {
@@ -324,6 +330,12 @@ int bitten_http_perform(const bn_http_request *req, const bn_http_callbacks *cb,
         C.setopt(c, OPT_READFUNCTION, on_read);
         C.setopt(c, OPT_READDATA, &x);
         C.setopt(c, OPT_INFILESIZE_LARGE, size);
+        C.setopt(c, OPT_CUSTOMREQUEST, m);
+    } else if (req->body_stream) {
+        C.setopt(c, OPT_UPLOAD, 1L);
+        C.setopt(c, OPT_READFUNCTION, on_stream_read);
+        C.setopt(c, OPT_READDATA, &x);
+        C.setopt(c, OPT_INFILESIZE_LARGE, req->body_stream_len);
         C.setopt(c, OPT_CUSTOMREQUEST, m);
     } else if (req->body || !strcmp(m, "POST")) {
         C.setopt(c, OPT_POST, 1L);

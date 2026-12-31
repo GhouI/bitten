@@ -127,7 +127,8 @@ static NSUInteger nextTaskID = 1;
 @implementation NSURLSessionTask
 - (instancetype)initWithBNSession:(NSURLSession *)s request:(NSURLRequest *)r {
     if ((self = [super init])) {
-        _session = s;
+        /* a program may let go of the session before it starts the task */
+        _session = _sessionWhileRunning = s;
         @synchronized([NSURLSessionTask class]) { _identifier = nextTaskID++; }
         _originalRequest = [r copy];
         _currentRequest = _originalRequest;
@@ -176,7 +177,6 @@ static NSUInteger nextTaskID = 1;
         _state = NSURLSessionTaskStateRunning;
         if (_started) return;
         _started = YES;
-        _sessionWhileRunning = _session;
     }
     NSDate *begin = _earliestBeginDate;
     double delay = begin ? begin.timeIntervalSinceNow : 0;
@@ -201,15 +201,19 @@ static NSUInteger nextTaskID = 1;
         notStarted = !_started;
         _state = NSURLSessionTaskStateCanceling;
         streamCancel = _streamCancel;
-        if (notStarted) {
-            _started = YES;
-            _sessionWhileRunning = _session;
-        }
+        if (notStarted) _started = YES;
     }
     if (streamCancel) streamCancel();
     BNProtocolRun *run;
-    @synchronized(self) { run = _protocolRun; }
+    NSCondition *asking;
+    @synchronized(self) {
+        run = _protocolRun;
+        asking = _asking;
+    }
     [run interrupt];
+    [asking lock];
+    [asking broadcast];
+    [asking unlock];
     [_progress cancel];
     if (notStarted)
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -223,6 +227,24 @@ static NSUInteger nextTaskID = 1;
     if ([_delegate respondsToSelector:sel]) return _delegate;
     id d = [_sessionWhileRunning _bn_delegate];
     return [d respondsToSelector:sel] ? d : nil;
+}
+- (BOOL)_bn_ask:(void (^)(dispatch_block_t))question {
+    NSCondition *asking = [NSCondition new];
+    __block BOOL done = NO;
+    @synchronized(self) { _asking = asking; }
+    [_sessionWhileRunning _bn_onDelegateQueue:^{
+        question(^{
+            [asking lock];
+            done = YES;
+            [asking broadcast];
+            [asking unlock];
+        });
+    }];
+    [asking lock];
+    while (!done && !_cancelled) [asking wait];
+    [asking unlock];
+    @synchronized(self) { _asking = nil; }
+    return !_cancelled;
 }
 
 /* Called on a worker thread with the outcome; delivers everything on the

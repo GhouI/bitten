@@ -31,6 +31,101 @@ extension CGAffineTransform: Equatable {
   }
 }
 
+// Written down as plain lists of numbers: [x, y], [width, height],
+// [[x, y], [width, height]], [a, b, c, d, tx, ty].
+extension CGPoint: Codable {
+  public init(from decoder: Decoder) throws {
+    var c = try decoder.unkeyedContainer()
+    let x = try c.decode(CGFloat.self), y = try c.decode(CGFloat.self)
+    self.init(x: x, y: y)
+  }
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.unkeyedContainer()
+    try c.encode(x)
+    try c.encode(y)
+  }
+}
+extension CGSize: Codable {
+  public init(from decoder: Decoder) throws {
+    var c = try decoder.unkeyedContainer()
+    let width = try c.decode(CGFloat.self), height = try c.decode(CGFloat.self)
+    self.init(width: width, height: height)
+  }
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.unkeyedContainer()
+    try c.encode(width)
+    try c.encode(height)
+  }
+}
+extension CGVector: Codable {
+  public init(from decoder: Decoder) throws {
+    var c = try decoder.unkeyedContainer()
+    let dx = try c.decode(CGFloat.self), dy = try c.decode(CGFloat.self)
+    self.init(dx: dx, dy: dy)
+  }
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.unkeyedContainer()
+    try c.encode(dx)
+    try c.encode(dy)
+  }
+}
+extension CGRect: Codable {
+  public init(from decoder: Decoder) throws {
+    var c = try decoder.unkeyedContainer()
+    let origin = try c.decode(CGPoint.self), size = try c.decode(CGSize.self)
+    self.init(origin: origin, size: size)
+  }
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.unkeyedContainer()
+    try c.encode(origin)
+    try c.encode(size)
+  }
+}
+extension CGAffineTransform: Codable {
+  public init(from decoder: Decoder) throws {
+    var c = try decoder.unkeyedContainer()
+    let a = try c.decode(CGFloat.self), b = try c.decode(CGFloat.self), d = try c.decode(CGFloat.self), e = try c.decode(CGFloat.self)
+    let tx = try c.decode(CGFloat.self), ty = try c.decode(CGFloat.self)
+    self.init(a: a, b: b, c: d, d: e, tx: tx, ty: ty)
+  }
+  public func encode(to encoder: Encoder) throws {
+    var out = encoder.unkeyedContainer()
+    for v in [a, b, c, d, tx, ty] { try out.encode(v) }
+  }
+}
+extension CGVector: Equatable {
+  @_transparent public static func == (a: CGVector, b: CGVector) -> Bool { return a.dx == b.dx && a.dy == b.dy }
+}
+extension CGPoint: Hashable {
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(x)
+    hasher.combine(y)
+  }
+}
+extension CGSize: Hashable {
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(width)
+    hasher.combine(height)
+  }
+}
+extension CGVector: Hashable {
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(dx)
+    hasher.combine(dy)
+  }
+}
+extension CGRect: Hashable {
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(origin)
+    hasher.combine(size)
+  }
+}
+extension CGAffineTransform: Hashable {
+  public func hash(into hasher: inout Hasher) {
+    for v in [a, b, c, d, tx, ty] { hasher.combine(v) }
+  }
+}
+
 // Apple's overlay conveniences (programs built against it inline most of
 // them; code built here calls these).
 extension CGPoint {
@@ -216,10 +311,40 @@ extension CGMutablePath {
     var t = transform
     CGPathAddPath(self, &t, path)
   }
+  public func addLines(between points: [CGPoint], transform: CGAffineTransform = CGAffineTransformIdentity) {
+    var t = transform
+    points.withUnsafeBufferPointer { CGPathAddLines(self, &t, $0.baseAddress, $0.count) }
+  }
+  public func addRects(_ rects: [CGRect], transform: CGAffineTransform = CGAffineTransformIdentity) {
+    var t = transform
+    rects.withUnsafeBufferPointer { CGPathAddRects(self, &t, $0.baseAddress, $0.count) }
+  }
+  public func addRelativeArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, delta: CGFloat,
+                             transform: CGAffineTransform = CGAffineTransformIdentity) {
+    var t = transform
+    CGPathAddRelativeArc(self, &t, center.x, center.y, radius, startAngle, delta)
+  }
   public func closeSubpath() { CGPathCloseSubpath(self) }
 }
 
 extension CGPath {
+  public func contains(_ point: CGPoint, using rule: CGPathFillRule = .winding,
+                       transform: CGAffineTransform = CGAffineTransformIdentity) -> Bool {
+    var t = transform
+    return CGPathContainsPoint(self, &t, point, rule == .evenOdd)
+  }
+  public func copy(dashingWithPhase phase: CGFloat, lengths: [CGFloat],
+                   transform: CGAffineTransform = CGAffineTransformIdentity) -> CGPath {
+    var t = transform
+    return lengths.withUnsafeBufferPointer { CGPathCreateCopyByDashingPath(self, &t, phase, $0.baseAddress, $0.count)! }
+  }
+  public func copy(strokingWithWidth lineWidth: CGFloat, lineCap: CGLineCap, lineJoin: CGLineJoin, miterLimit: CGFloat,
+                   transform: CGAffineTransform = CGAffineTransformIdentity) -> CGPath {
+    var t = transform
+    return CGPathCreateCopyByStrokingPath(self, &t, lineWidth, lineCap, lineJoin, miterLimit)!
+  }
+  /// The path with its curves as lines, none further off than the threshold.
+  public func flattened(threshold: CGFloat) -> CGPath { return CGPathCreateCopyByFlattening(self, threshold)! }
   /// The two outlines together. bitten has no path boolean operations: the
   /// result holds both subpath sets, which fills as their union under the
   /// non-zero rule when they wind the same way.
@@ -274,6 +399,10 @@ extension CGContext {
   public func setLineDash(phase: CGFloat, lengths: [CGFloat]) {
     lengths.withUnsafeBufferPointer { CGContextSetLineDash(self, phase, $0.baseAddress, $0.count) }
   }
+  public func showGlyphs(_ glyphs: [CGGlyph], at positions: [CGPoint]) {
+    precondition(glyphs.count == positions.count, "A position for every glyph")
+    CGContextShowGlyphsAtPositions(self, glyphs, positions, glyphs.count)
+  }
   public var textPosition: CGPoint {
     get { return CGContextGetTextPosition(self) }
     set { CGContextSetTextPosition(self, newValue.x, newValue.y) }
@@ -283,6 +412,10 @@ extension CGContext {
 // ---- colours ----
 
 extension CGColor {
+  public var components: [CGFloat]? {
+    guard let p = CGColorGetComponents(self) else { return nil }
+    return Array(UnsafeBufferPointer(start: p, count: CGColorGetNumberOfComponents(self)))
+  }
   public static var black: CGColor { return CGColorCreateGenericRGB(0, 0, 0, 1) }
   public static var white: CGColor { return CGColorCreateGenericRGB(1, 1, 1, 1) }
   public static var clear: CGColor { return CGColorCreateGenericRGB(0, 0, 0, 0) }

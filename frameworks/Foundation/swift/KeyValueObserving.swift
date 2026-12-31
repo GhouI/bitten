@@ -43,6 +43,27 @@ public class NSKeyValueObservation: NSObject {
 }
 
 extension _KeyValueCodingAndObserving {
+  private func _path<Value>(_ keyPath: KeyPath<Self, Value>) -> String {
+    guard let path = keyPath._kvcKeyPathString else { fatalError("Could not extract a String from KeyPath \(keyPath)") }
+    return path
+  }
+  public func willChangeValue<Value>(for keyPath: __owned KeyPath<Self, Value>) { (self as! NSObject).willChangeValue(forKey: _path(keyPath)) }
+  public func didChangeValue<Value>(for keyPath: __owned KeyPath<Self, Value>) { (self as! NSObject).didChangeValue(forKey: _path(keyPath)) }
+  public func willChange<Value>(_ changeKind: NSKeyValueChange, valuesAt indexes: IndexSet, for keyPath: __owned KeyPath<Self, Value>) {
+    (self as! NSObject).willChange(changeKind, valuesAt: indexes as NSIndexSet, forKey: _path(keyPath))
+  }
+  public func didChange<Value>(_ changeKind: NSKeyValueChange, valuesAt indexes: IndexSet, for keyPath: __owned KeyPath<Self, Value>) {
+    (self as! NSObject).didChange(changeKind, valuesAt: indexes as NSIndexSet, forKey: _path(keyPath))
+  }
+  public func willChangeValue<Value>(for keyPath: __owned KeyPath<Self, Value>, withSetMutation mutation: NSKeyValueSetMutationKind,
+                                     using set: Set<Value>) {
+    (self as! NSObject).willChangeValue(forKey: _path(keyPath), withSetMutation: mutation, using: set as Set<AnyHashable>)
+  }
+  public func didChangeValue<Value>(for keyPath: __owned KeyPath<Self, Value>, withSetMutation mutation: NSKeyValueSetMutationKind,
+                                    using set: Set<Value>) {
+    (self as! NSObject).didChangeValue(forKey: _path(keyPath), withSetMutation: mutation, using: set as Set<AnyHashable>)
+  }
+
   public func observe<Value>(_ keyPath: KeyPath<Self, Value>, options: NSKeyValueObservingOptions = [],
                              changeHandler: @escaping (Self, NSKeyValueObservedChange<Value>) -> Void)
     -> NSKeyValueObservation {

@@ -91,6 +91,32 @@ internal final class __DataStorage: @unchecked Sendable {
     return s
   }
 
+  /// The storage with bytes put after a slice of it: this one when nobody
+  /// else has it, or else a copy of the slice.
+  internal func _appending(_ buffer: UnsafeRawBufferPointer, after range: Range<Int>, unique: Bool) -> __DataStorage {
+    let count = range.count + buffer.count
+    let s = unique && _deallocator == nil ? self : _copy(range, capacity: count)
+    let at = range.upperBound - s._offset
+    if buffer.count > 0 {
+      s._grow(to: at + buffer.count)
+      memmove(s._bytes! + at, buffer.baseAddress!, buffer.count)
+    }
+    s._length = at + buffer.count
+    return s
+  }
+
+  @usableFromInline
+  internal func copyBytes(to pointer: UnsafeMutableRawPointer, from range: Range<Int>) {
+    _withBytes(in: range) { if let b = $0.baseAddress { memcpy(pointer, b, $0.count) } }
+  }
+  @usableFromInline
+  internal func ensureUniqueBufferReference(growingTo newLength: Int = 0, clear: Bool = false) {
+    guard newLength > _capacity || _deallocator != nil else { return }
+    let old = _length
+    _grow(to: Swift.max(newLength, _length, 1))
+    if clear, newLength > old { memset(_bytes! + old, 0, newLength - old) }
+  }
+
   /// Ensures room for `capacity` bytes; only for storage this code owns.
   internal func _grow(to capacity: Int) {
     if capacity <= _capacity { return }
@@ -131,6 +157,11 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
 
     internal static var capacity: Int { return MemoryLayout<Buffer>.size }
 
+    @usableFromInline
+    internal func copyBytes(to pointer: UnsafeMutableRawPointer, from range: Range<Int>) {
+      withBytes { if range.count > 0 { memcpy(pointer, $0.baseAddress! + range.lowerBound, range.count) } }
+    }
+    @usableFromInline
     internal init(_ buffer: UnsafeRawBufferPointer) {
       bytes = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
       length = UInt8(buffer.count)
@@ -163,6 +194,19 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
       slice = HalfInt(range.lowerBound)..<HalfInt(range.upperBound)
     }
     internal var range: Range<Int> { return Int(slice.lowerBound)..<Int(slice.upperBound) }
+
+    @usableFromInline
+    internal mutating func ensureUniqueReference() {
+      if !isKnownUniquelyReferenced(&storage) { storage = storage._copy(range, capacity: range.count) }
+    }
+    @usableFromInline
+    internal mutating func append(contentsOf buffer: UnsafeRawBufferPointer) {
+      let r = range
+      let unique = isKnownUniquelyReferenced(&storage)
+      let grown = storage._appending(buffer, after: r, unique: unique)
+      storage = grown
+      slice = slice.lowerBound..<HalfInt(r.upperBound + buffer.count)
+    }
   }
 
   @usableFromInline
@@ -187,6 +231,14 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
     internal mutating func ensureUniqueReference() {
       if !isKnownUniquelyReferenced(&storage) { storage = storage._copy(range, capacity: range.count) }
       if !isKnownUniquelyReferenced(&slice) { slice = RangeReference(range) }
+    }
+    @usableFromInline
+    internal mutating func append(contentsOf buffer: UnsafeRawBufferPointer) {
+      let r = range
+      let unique = isKnownUniquelyReferenced(&storage)
+      let grown = storage._appending(buffer, after: r, unique: unique)
+      storage = grown
+      slice = RangeReference(r.lowerBound..<(r.upperBound + buffer.count))
     }
   }
 
@@ -215,6 +267,19 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
       }
     }
 
+    @usableFromInline
+    internal init(capacity: Int) {
+      self = .empty
+      if capacity > InlineData.capacity { reserveCapacity(capacity) }
+    }
+    @usableFromInline
+    internal init(_ storage: __DataStorage, count: Int) {
+      if count == 0 {
+        self = .empty
+      } else {
+        self = _Representation._sliced(storage, 0..<count)
+      }
+    }
     @usableFromInline
     internal init(count: Int) {
       precondition(count >= 0, "count must not be negative")
@@ -266,9 +331,25 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
     }
 
     @usableFromInline
+    internal mutating func withUnsafeMutableBytes<R>(_ body: (UnsafeMutableRawBufferPointer) throws -> R) rethrows -> R {
+      // Work on owned out-of-line storage: small data stays there after.
+      let start = startIndex, n = count
+      if n == 0 { return try body(UnsafeMutableRawBufferPointer(start: nil, count: 0)) }
+      reserveCapacity(Swift.max(n, _Representation.InlineDataCapacityPlusOne))
+      switch self {
+      case .slice(let s): return try body(UnsafeMutableRawBufferPointer(start: s.storage._bytes! + (start - s.storage._offset), count: n))
+      case .large(let s): return try body(UnsafeMutableRawBufferPointer(start: s.storage._bytes! + (start - s.storage._offset), count: n))
+      default: fatalError("Data: unexpected representation")
+      }
+    }
+
+    @usableFromInline
     internal subscript(index: Int) -> UInt8 {
-      precondition(index >= startIndex && index < endIndex, "Data index out of range")
-      return withUnsafeBytes { $0[index - startIndex] }
+      get {
+        precondition(index >= startIndex && index < endIndex, "Data index out of range")
+        return withUnsafeBytes { $0[index - startIndex] }
+      }
+      set { setByte(newValue, at: index) }
     }
 
     @usableFromInline
@@ -428,6 +509,11 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
       _representation = _Representation._sliced(storage, 0..<count)
     }
   }
+  /// The bytes of a data object, which is not kept.
+  public init(referencing reference: __shared NSData) {
+    self = Data._unconditionallyBridgeFromObjectiveC(reference)
+  }
+  public init<S: Sequence>(bytes elements: S) where S.Element == UInt8 { self.init(elements) }
   public init(capacity: Int) {
     _representation = .empty
     reserveCapacity(capacity)
@@ -497,18 +583,49 @@ public struct Data: Equatable, Hashable, RandomAccessCollection, MutableCollecti
   public mutating func withUnsafeMutableBytes<ResultType>(
     _ body: (UnsafeMutableRawBufferPointer) throws -> ResultType
   ) rethrows -> ResultType {
-    // Work on owned out-of-line storage, then let small data go back inline.
-    let start = startIndex, n = count
-    if n == 0 { return try body(UnsafeMutableRawBufferPointer(start: nil, count: 0)) }
-    _representation.reserveCapacity(Swift.max(n, _Representation.InlineDataCapacityPlusOne))
-    switch _representation {
-    case .slice(let s):
-      return try body(UnsafeMutableRawBufferPointer(start: s.storage._bytes! + (start - s.storage._offset), count: n))
-    case .large(let s):
-      return try body(UnsafeMutableRawBufferPointer(start: s.storage._bytes! + (start - s.storage._offset), count: n))
-    default:
-      fatalError("Data: unexpected representation")
+    return try _representation.withUnsafeMutableBytes(body)
+  }
+  @_disfavoredOverload
+  @available(swift, deprecated: 5, message: "use `withUnsafeBytes<R>(_: (UnsafeRawBufferPointer) throws -> R) rethrows -> R` instead")
+  public func withUnsafeBytes<ResultType, ContentType>(_ body: (UnsafePointer<ContentType>) throws -> ResultType) rethrows -> ResultType {
+    return try withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+      try body((b.baseAddress ?? UnsafeRawPointer(bitPattern: MemoryLayout<ContentType>.alignment)!).assumingMemoryBound(to: ContentType.self))
     }
+  }
+  @_disfavoredOverload
+  @available(swift, deprecated: 5, message: "use `withUnsafeMutableBytes<R>(_: (UnsafeMutableRawBufferPointer) throws -> R) rethrows -> R` instead")
+  public mutating func withUnsafeMutableBytes<ResultType, ContentType>(
+    _ body: (UnsafeMutablePointer<ContentType>) throws -> ResultType) rethrows -> ResultType {
+    return try withUnsafeMutableBytes { (b: UnsafeMutableRawBufferPointer) in
+      try body((b.baseAddress ?? UnsafeMutableRawPointer(bitPattern: MemoryLayout<ContentType>.alignment)!).assumingMemoryBound(to: ContentType.self))
+    }
+  }
+
+  @usableFromInline
+  internal func _copyBytesHelper(to pointer: UnsafeMutableRawPointer, from range: Range<Int>) {
+    if !range.isEmpty { copyBytes(to: pointer.assumingMemoryBound(to: UInt8.self), from: range) }
+  }
+  /// Copies as many bytes of the range (all of the data) as the buffer
+  /// holds, and says how many.
+  public func copyBytes<DestinationType>(to buffer: UnsafeMutableBufferPointer<DestinationType>, from range: Range<Int>? = nil) -> Int {
+    let r = range ?? indices
+    let n = Swift.min(buffer.count * MemoryLayout<DestinationType>.stride, r.count)
+    guard n > 0, let base = buffer.baseAddress else { return 0 }
+    _copyBytesHelper(to: UnsafeMutableRawPointer(base), from: r.lowerBound..<(r.lowerBound + n))
+    return n
+  }
+  public subscript<R: RangeExpression>(_ rangeExpression: R) -> Data where R.Bound: FixedWidthInteger {
+    get { return self[_range(rangeExpression)] }
+    set { replaceSubrange(_range(rangeExpression), with: newValue) }
+  }
+  private func _range<R: RangeExpression>(_ expression: R) -> Range<Int> where R.Bound: FixedWidthInteger {
+    let r = expression.relative(to: R.Bound(startIndex)..<R.Bound(endIndex))
+    return Int(r.lowerBound)..<Int(r.upperBound)
+  }
+  /// The data without its first `amount` bytes, counting from 0.
+  public func advanced(by amount: Int) -> Data {
+    precondition(amount >= 0 && amount < count)
+    return withUnsafeBytes { Data(bytes: $0.baseAddress! + amount, count: $0.count - amount) }
   }
 
   public func copyBytes(to pointer: UnsafeMutablePointer<UInt8>, count: Int) {
@@ -889,4 +1006,20 @@ extension Data: _ObjectiveCBridgeable {
   }
 }
 
-extension NSError: Error {}
+extension NSError: Error {
+  public var _domain: String { return domain }
+  public var _code: Int { return code }
+  public var _userInfo: AnyObject? { return userInfo as NSDictionary }
+  public func _getEmbeddedNSError() -> AnyObject? { return self }
+}
+
+extension NSData: DataProtocol {
+  public var startIndex: Int { return 0 }
+  public var endIndex: Int { return length }
+  @nonobjc public subscript(position: Int) -> UInt8 {
+    precondition(position >= 0 && position < length)
+    return bytes.load(fromByteOffset: position, as: UInt8.self)
+  }
+  @nonobjc public subscript(bounds: Range<Int>) -> Slice<NSData> { return Slice(base: self, bounds: bounds) }
+  public var regions: [Data] { return [self as Data] }
+}

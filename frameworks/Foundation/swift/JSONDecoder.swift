@@ -6,6 +6,7 @@ open class JSONDecoder {
     case secondsSince1970
     case millisecondsSince1970
     case iso8601
+    case formatted(DateFormatter)
     case custom((_ decoder: any Decoder) throws -> Date)
   }
 
@@ -30,7 +31,7 @@ open class JSONDecoder {
   open var dataDecodingStrategy: DataDecodingStrategy = .base64
   open var nonConformingFloatDecodingStrategy: NonConformingFloatDecodingStrategy = .throw
   open var keyDecodingStrategy: KeyDecodingStrategy = .useDefaultKeys
-  open var userInfo: [CodingUserInfoKey: any Sendable] = [:]
+  open var userInfo: [CodingUserInfoKey: Any] = [:]
   open var allowsJSON5: Bool = false
   open var assumesTopLevelDictionary: Bool = false
 
@@ -110,7 +111,7 @@ internal final class _JSONDecoderImpl: Decoder {
     madePath = made
     return made
   }
-  var userInfo: [CodingUserInfoKey: Any] { return _anyUserInfo(options.userInfo) }
+  var userInfo: [CodingUserInfoKey: Any] { return options.userInfo }
 
   init(options: JSONDecoder, value: _JSONValue, codingPath: [any CodingKey]) {
     self.options = options
@@ -236,6 +237,11 @@ internal final class _JSONDecoderImpl: Decoder {
         guard let d = _iso8601Date(s) else {
           // Apple reports the enclosing decoder's path here, not the key's.
           throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "Expected date string to be ISO8601-formatted."))
+        }
+        return d as! T
+      case .formatted(let formatter):
+        guard let d = formatter.date(from: try unboxString(v, path: path())) else {
+          throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: path(), debugDescription: "Date string does not match format expected by formatter."))
         }
         return d as! T
       case .custom(let f):
@@ -371,6 +377,7 @@ internal struct _JSONUnkeyedDecoder: UnkeyedDecodingContainer {
   var count: Int? { return items.count }
   var isAtEnd: Bool { return currentIndex >= items.count }
 
+  /// The next item, which stays the next one until it has been read.
   mutating func next<T>(_ type: T.Type) throws -> (_JSONValue, _JSONKey) {
     guard !isAtEnd else {
       throw DecodingError.valueNotFound(type, DecodingError.Context(codingPath: path(_JSONKey(index: currentIndex)),
@@ -378,7 +385,6 @@ internal struct _JSONUnkeyedDecoder: UnkeyedDecodingContainer {
     }
     let v = items[currentIndex]
     let key = _JSONKey(index: currentIndex)
-    currentIndex += 1
     return (v, key)
   }
 
@@ -387,35 +393,113 @@ internal struct _JSONUnkeyedDecoder: UnkeyedDecodingContainer {
     if case .null = items[currentIndex] { currentIndex += 1; return true }
     return false
   }
-  mutating func decode(_ type: Bool.Type) throws -> Bool { let (v, k) = try next(type); return try decoder.unboxBool(v, path: path(k)) }
-  mutating func decode(_ type: String.Type) throws -> String { let (v, k) = try next(type); return try decoder.unboxString(v, path: path(k)) }
-  mutating func decode(_ type: Double.Type) throws -> Double { let (v, k) = try next(type); return try decoder.unboxDouble(v, path: path(k)) }
-  mutating func decode(_ type: Float.Type) throws -> Float { let (v, k) = try next(type); return try decoder.unboxFloat(v, path: path(k)) }
-  mutating func decode(_ type: Int.Type) throws -> Int { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: Int8.Type) throws -> Int8 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: Int16.Type) throws -> Int16 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: Int32.Type) throws -> Int32 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: Int64.Type) throws -> Int64 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: UInt.Type) throws -> UInt { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: UInt8.Type) throws -> UInt8 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: UInt16.Type) throws -> UInt16 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: UInt32.Type) throws -> UInt32 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
-  mutating func decode(_ type: UInt64.Type) throws -> UInt64 { let (v, k) = try next(type); return try decoder.unboxInteger(v, as: type, path: path(k)) }
+  mutating func decode(_ type: Bool.Type) throws -> Bool {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxBool(v, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: String.Type) throws -> String {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxString(v, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: Double.Type) throws -> Double {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxDouble(v, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: Float.Type) throws -> Float {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxFloat(v, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: Int.Type) throws -> Int {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: Int8.Type) throws -> Int8 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: Int16.Type) throws -> Int16 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: Int32.Type) throws -> Int32 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: Int64.Type) throws -> Int64 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: UInt.Type) throws -> UInt {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: UInt8.Type) throws -> UInt8 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: UInt16.Type) throws -> UInt16 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: UInt32.Type) throws -> UInt32 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
+  mutating func decode(_ type: UInt64.Type) throws -> UInt64 {
+    let (v, k) = try next(type)
+    let value = try decoder.unboxInteger(v, as: type, path: path(k))
+    currentIndex += 1
+    return value
+  }
   mutating func decode<T: Decodable>(_ type: T.Type) throws -> T {
     let (v, k) = try next(type)
-    return try decoder.unbox(v, as: type, key: k)
+    let value = try decoder.unbox(v, as: type, key: k)
+    currentIndex += 1
+    return value
   }
   mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) throws -> KeyedDecodingContainer<NestedKey> {
     let (v, k) = try next(type)
-    return try _JSONDecoderImpl(options: decoder.options, value: v, parent: decoder, key: k).container(keyedBy: type)
+    let value = try _JSONDecoderImpl(options: decoder.options, value: v, parent: decoder, key: k).container(keyedBy: type)
+    currentIndex += 1
+    return value
   }
   mutating func nestedUnkeyedContainer() throws -> any UnkeyedDecodingContainer {
     let (v, k) = try next([Any].self)
-    return try _JSONDecoderImpl(options: decoder.options, value: v, parent: decoder, key: k).unkeyedContainer()
+    let value = try _JSONDecoderImpl(options: decoder.options, value: v, parent: decoder, key: k).unkeyedContainer()
+    currentIndex += 1
+    return value
   }
   mutating func superDecoder() throws -> any Decoder {
     let (v, k) = try next(Any.self)
-    return _JSONDecoderImpl(options: decoder.options, value: v, parent: decoder, key: k)
+    let value = _JSONDecoderImpl(options: decoder.options, value: v, parent: decoder, key: k)
+    currentIndex += 1
+    return value
   }
 }
 

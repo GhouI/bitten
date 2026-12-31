@@ -1,6 +1,6 @@
 /* Public-key primitives behind CryptoKit (frameworks/CryptoKit): ECDSA and
- * ECDH on P-256, P-384 and P-521, X25519 and Ed25519, and reading EC private
- * keys from PEM. Written for this project from the published standards
+ * ECDH on P-256, P-384 and P-521, X25519 and Ed25519. Written for this
+ * project from the published standards
  * (SEC 1, FIPS 186-4, RFC 7748, RFC 8032).
  *
  * Arithmetic: fixed-size integers of 32-bit limbs, Montgomery multiplication
@@ -451,6 +451,36 @@ int bitten_ck_ec_check_pub(int id, const uint8_t *pub) {
 }
 DX_EXPORT("_bitten_ck_ec_check_pub", bitten_ck_ec_check_pub);
 
+/* x || y from x and the parity of y (SEC 1, 2.3.4). Every NIST field prime
+ * here is 3 mod 4, so a square root is a power: a^((p + 1) / 4). */
+int bitten_ck_ec_decompress(int id, const uint8_t *xb, int odd, uint8_t *pub) {
+    const curve_t *C = curve(id);
+    if (!C) return -1;
+    int n = C->p.n;
+    bn x, y, t, e, one = {1};
+    bn_from_be(x, n, xb, (size_t)C->bytes);
+    if (bn_cmp(x, C->p.m, n) >= 0) return -1;
+    to_mont(x, x, &C->p);
+    /* x^3 - 3x + b */
+    mont_mul(t, x, x, &C->p); mont_mul(t, t, x, &C->p);
+    for (int i = 0; i < 3; i++) mod_sub(t, t, x, &C->p);
+    mod_add(t, t, C->b, &C->p);
+    /* p + 1 fits: no prime here is all ones in its top limb and below */
+    uint32_t carry = bn_add(e, C->p.m, one, n);
+    for (int k = 0; k < 2; k++) {
+        for (int i = 0; i < n; i++) e[i] = (e[i] >> 1) | ((i + 1 < n ? e[i + 1] : carry) << 31);
+        carry = 0;
+    }
+    mod_pow(y, t, e, &C->p);
+    if (!on_curve(x, y, C)) return -1;
+    from_mont(x, x, &C->p); from_mont(y, y, &C->p);
+    if ((int)(y[0] & 1) != (odd != 0)) bn_sub(y, C->p.m, y, n);
+    bn_to_be(pub, (size_t)C->bytes, x, n);
+    bn_to_be(pub + C->bytes, (size_t)C->bytes, y, n);
+    return 0;
+}
+DX_EXPORT("_bitten_ck_ec_decompress", bitten_ck_ec_decompress);
+
 /* The hash as an integer mod n: its leftmost bits(n) bits (SEC 1, 4.1.3). */
 static void hash_to_z(uint32_t *z, const uint8_t *h, size_t hlen, const curve_t *C) {
     int n = C->q.n, nbits = bn_bits(C->q.m, n);
@@ -545,55 +575,6 @@ int bitten_ck_ecdh(int id, const uint8_t *priv, const uint8_t *pub, uint8_t *out
     return 0;
 }
 DX_EXPORT("_bitten_ck_ecdh", bitten_ck_ecdh);
-
-/* ---- PEM: EC private keys (SEC 1 "EC PRIVATE KEY", or PKCS #8 "PRIVATE
- * KEY", which wraps the SEC 1 structure) ------------------------------- */
-
-static int b64val(int c) {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
-}
-
-int bitten_ck_pem_ec_private(int id, const char *pem, size_t len, uint8_t *priv) {
-    const curve_t *C = curve(id);
-    if (!C) return -1;
-    const char *body = memmem(pem, len, "-----BEGIN", 10);
-    if (!body) return -1;
-    const char *eol = memchr(body, '\n', len - (size_t)(body - pem));
-    const char *end = eol ? memmem(eol, len - (size_t)(eol - pem), "-----END", 8) : NULL;
-    if (!eol || !end) return -1;
-    size_t cap = (size_t)(end - eol), n = 0;
-    uint8_t *der = malloc(cap);
-    if (!der) return -1;
-    unsigned acc = 0;
-    int bits = 0;
-    for (const char *p = eol; p < end; p++) {
-        int v = b64val((unsigned char)*p);
-        if (v < 0) continue;
-        acc = (acc << 6) | (unsigned)v; bits += 6;
-        if (bits >= 8) { bits -= 8; der[n++] = (uint8_t)(acc >> bits); }
-    }
-    /* ECPrivateKey ::= SEQUENCE { version INTEGER 1, privateKey OCTET
-     * STRING, ... }: find "02 01 01 04 <len>" with len = the field size. */
-    int rc = -1;
-    for (size_t i = 0; i + 5 + (size_t)C->bytes <= n; i++) {
-        if (der[i] == 0x02 && der[i + 1] == 0x01 && der[i + 2] == 0x01 && der[i + 3] == 0x04 &&
-            der[i + 4] == C->bytes) {
-            memcpy(priv, der + i + 5, (size_t)C->bytes);
-            bn d;
-            rc = load_priv(d, priv, C);
-            break;
-        }
-    }
-    explicit_bzero(der, n);
-    free(der);
-    return rc;
-}
-DX_EXPORT("_bitten_ck_pem_ec_private", bitten_ck_pem_ec_private);
 
 /* ---- Curve25519: X25519 (RFC 7748) and Ed25519 (RFC 8032) -------------- */
 
@@ -909,6 +890,51 @@ int bitten_ck_gcm(int op, const intptr_t *argv) {
              (const void *)argv[6], (size_t)argv[7], (void *)argv[8], (void *)argv[9], 16) ? -1 : 0;
 }
 DX_EXPORT("_bitten_ck_gcm", bitten_ck_gcm);
+
+static int aes_block(int decrypt, const uint8_t *key, size_t klen, const uint8_t in[16], uint8_t out[16]) {
+    typedef int (*crypt_fn)(uint32_t, uint32_t, uint32_t, const void *, size_t, const void *, const void *,
+                            size_t, void *, size_t, size_t *);
+    crypt_fn f = cc("_CCCrypt");
+    size_t moved = 0;
+    return f && !f((uint32_t)decrypt, 0 /* kCCAlgorithmAES */, 2 /* kCCOptionECBMode */, key, klen, NULL,
+                   in, 16, out, 16, &moved) ? 0 : -1;
+}
+
+/* AES key wrap (RFC 3394). Wrapping n bytes gives n + 8; op 1 unwraps and
+ * fails when the integrity value is wrong. */
+int bitten_ck_keywrap(int op, const uint8_t *kek, size_t klen, const uint8_t *in, size_t len, uint8_t *out) {
+    uint8_t a[8], b[16];
+    size_t n = (op ? len - 8 : len) / 8;
+    if (len % 8 || len < 16 + (op ? 8u : 0u)) return -1;
+    if (!op) {
+        memset(a, 0xa6, 8);
+        memcpy(out + 8, in, len);
+        for (uint64_t t = 1; t <= 6 * n; t++) {
+            uint8_t *r = out + 8 + ((t - 1) % n) * 8;
+            memcpy(b, a, 8); memcpy(b + 8, r, 8);
+            if (aes_block(0, kek, klen, b, b)) return -1;
+            for (int i = 0; i < 8; i++) a[i] = b[i] ^ (uint8_t)(t >> (56 - 8 * i));
+            memcpy(r, b + 8, 8);
+        }
+        memcpy(out, a, 8);
+        return 0;
+    }
+    memcpy(a, in, 8);
+    memcpy(out, in + 8, len - 8);
+    for (uint64_t t = 6 * n; t >= 1; t--) {
+        uint8_t *r = out + ((t - 1) % n) * 8;
+        for (int i = 0; i < 8; i++) b[i] = a[i] ^ (uint8_t)(t >> (56 - 8 * i));
+        memcpy(b + 8, r, 8);
+        if (aes_block(1, kek, klen, b, b)) return -1;
+        memcpy(a, b, 8);
+        memcpy(r, b + 8, 8);
+    }
+    uint8_t diff = 0;
+    for (int i = 0; i < 8; i++) diff |= a[i] ^ 0xa6;
+    if (diff) explicit_bzero(out, len - 8);
+    return diff ? -1 : 0;
+}
+DX_EXPORT("_bitten_ck_keywrap", bitten_ck_keywrap);
 
 int bitten_ck_random(void *p, size_t n) { return random_bytes(p, n); }
 DX_EXPORT("_bitten_ck_random", bitten_ck_random);

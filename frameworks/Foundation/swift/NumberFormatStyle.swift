@@ -257,8 +257,10 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
      ((locale._numberSymbols.minGrouping < 2 && !compactGrouping) || int.count > 4) {
     let sep = locale.groupingSeparator ?? ","
     var out = ""
+    let groups = locale._numberSymbols.groups == 0 ? 3 : locale._numberSymbols.groups
     for (i, c) in int.enumerated() {
-      if i > 0 && (int.count - i) % 3 == 0 { out += sep }
+      let left = int.count - i - 3
+      if i > 0 && left >= 0 && left % groups == 0 { out += sep }
       out.append(c)
     }
     int = out
@@ -287,16 +289,134 @@ internal func _formatNumber(_ input: Double, _ settings: _NumberSettings, locale
 }
 
 /// A number written with the locale's separators, back to a Double.
-internal func _parseNumber(_ s: String, locale: Locale, lenient: Bool) -> Double? {
-  var t = s.trimmingCharacters(in: .whitespaces)
-  let group = locale.groupingSeparator ?? ",", dec = locale.decimalSeparator ?? "."
-  t = t.replacingOccurrences(of: group, with: "")
-  if dec != "." { t = t.replacingOccurrences(of: dec, with: ".") }
-  if lenient { t = t.replacingOccurrences(of: " ", with: "") }
-  var percent = false
-  if t.hasSuffix("%") { percent = true; t.removeLast() }
-  guard let v = Double(t) else { return nil }
-  return percent ? v / 100 : v
+/// A number at the start of text, read as macOS does: what follows it does
+/// not matter. A lenient reader takes a plus sign, spaces after a sign and
+/// groups of any size from two digits; a strict one the locale's own sizes.
+internal struct _NumberText {
+  /// Plain digits: "-1234.5e3", "inf" or "nan".
+  var text = ""
+  var isWhole = true
+  /// What comes after the number.
+  var rest: Substring = ""
+  var double: Double { return Double(text) ?? .nan }
+  /// The value of a percentage, its digits moved rather than divided.
+  var hundredth: Double {
+    let parts = text.split(separator: "e")
+    guard parts.count > 0, let power = parts.count == 1 ? 0 : Int(parts[1]) else { return double / 100 }
+    return Double(parts[0] + "e\(power - 2)") ?? double / 100
+  }
+
+  private static let spaces: Set<Character> = [" ", "\u{A0}", "\u{202F}", "\t"]
+
+  init?(_ s: Substring, locale: Locale, lenient: Bool) {
+    var at = s.startIndex
+    func here() -> Character? { return at < s.endIndex ? s[at] : nil }
+    func step() { at = s.index(after: at) }
+    var negative = false
+    if lenient {
+      while let c = here(), c == "+" || c == "-" || c == "\u{2212}" || Self.spaces.contains(c) {
+        if c == "-" || c == "\u{2212}" { negative = true }
+        step()
+      }
+    } else if let c = here(), c == "-" || c == "\u{2212}" {
+      negative = true
+      step()
+    }
+    let sign = negative ? "-" : ""
+    for (name, value) in [("\u{221E}", "inf"), ("NaN", "nan")] where s[at...].hasPrefix(name) {
+      text = value == "nan" ? value : sign + value
+      isWhole = false
+      rest = s[s.index(at, offsetBy: name.count)...]
+      return
+    }
+    func digit(_ c: Character?) -> Int? {
+      guard let c, c.unicodeScalars.count == 1, c.unicodeScalars.first!.properties.numericType == .decimal else { return nil }
+      return c.wholeNumberValue
+    }
+    func digits() -> String {
+      var out = ""
+      while let d = digit(here()) { out += String(d); step() }
+      return out
+    }
+    let point = locale.decimalSeparator ?? "."
+    func grouping(_ c: Character) -> Bool {
+      return String(c) != point && (Self.spaces.contains(c) || c == "," || c == "." || c == "'" || c == "\u{2019}" || c == "\u{66C}"
+                                    || String(c) == locale.groupingSeparator)
+    }
+    if lenient, let c = here(), grouping(c) { step() }
+    var groups = [digits()]
+    if !groups[0].isEmpty {
+      let first = here()
+      while let c = here(), c == first, grouping(c) {
+        let before = at
+        step()
+        let next = digits()
+        if next.isEmpty || (lenient && next.count < 2) { at = before; break }
+        groups.append(next)
+      }
+    }
+    if !lenient && groups.count > 1 {
+      let f = NumberFormatter()
+      f.locale = locale
+      f.numberStyle = .decimal
+      let last = f.groupingSize > 0 ? f.groupingSize : 3, others = f.secondaryGroupingSize > 0 ? f.secondaryGroupingSize : last
+      guard groups.last!.count == last, groups[0].count <= others, groups.dropFirst().dropLast().allSatisfy({ $0.count == others })
+      else { return nil }
+    }
+    text = sign + (groups[0].isEmpty ? "0" : groups.joined())
+    var any = !groups[0].isEmpty
+    if s[at...].hasPrefix(point) {
+      let before = at
+      at = s.index(at, offsetBy: point.count)
+      let fraction = digits()
+      if !fraction.isEmpty { text += "." + fraction; isWhole = false; any = true } else if !any { at = before }
+    }
+    guard any else { return nil }
+    if let c = here(), c == "e" || c == "E" {
+      let before = at
+      step()
+      var power = "e"
+      if let c = here(), c == "-" || c == "+" { power.append(c); step() }
+      let n = digits()
+      if n.isEmpty { at = before } else { text += power + n; isWhole = false }
+    }
+    rest = s[at...]
+  }
+}
+
+internal enum _NumberKind: Codable, Hashable, Sendable {
+  case number, percent, currency(String)
+}
+
+/// The number text holds, not yet divided when it is a percentage.
+internal func _parse(_ value: String, _ kind: _NumberKind, locale: Locale, lenient: Bool) -> _NumberText? {
+  var s = Substring(value.trimmingCharacters(in: .whitespacesAndNewlines))
+  switch kind {
+  case .number: break
+  case .percent:
+    guard lenient else {
+      let zero = FloatingPointFormatStyle<Double>.Percent(locale: locale).format(0)
+      let after = zero.drop { !$0.isNumber }.dropFirst()
+      guard let n = _NumberText(s, locale: locale, lenient: false), n.rest.hasPrefix(after) else { return nil }
+      return n
+    }
+    if s.hasPrefix("%") { s = s.dropFirst() }
+  case .currency(let code):
+    let f = NumberFormatter()
+    f.locale = locale
+    f.numberStyle = .currency
+    f.currencyCode = code
+    for name in [f.currencySymbol ?? code, code] where !name.isEmpty {
+      guard let r = s.range(of: name) else { continue }
+      s = Substring(String(s[..<r.lowerBound]) + String(s[r.upperBound...]))
+      break
+    }
+  }
+  return _NumberText(s, locale: locale, lenient: lenient)
+}
+
+internal func _numberError(_ value: String, _ why: String) -> CocoaError {
+  return CocoaError(.formatting, userInfo: ["NSDebugDescription": "Cannot parse \(value). \(why)"])
 }
 
 /// The settings shared by the number styles, as modifiers.
@@ -459,43 +579,91 @@ internal func _formatCurrency(_ value: Double, _ code: String, _ settings: _Numb
   if let d = exact, settings.scale == 1 { return f.string(from: NSDecimalNumber(decimal: d)) ?? "" }
   return f.string(from: NSNumber(value: value * settings.scale)) ?? ""
 }
-internal func _parseCurrency(_ text: String, _ code: String, _ locale: Locale) -> Double? {
-  let f = NumberFormatter()
-  f.locale = locale
-  f.numberStyle = .currency
-  f.currencyCode = code
-  if let n = f.number(from: text) { return n.doubleValue }
-  f.isLenient = true
-  if let n = f.number(from: text) { return n.doubleValue }
-  return _parseNumber(text, locale: locale, lenient: true)
-}
 
-extension FloatingPointFormatStyle: ParseableFormatStyle {
-  public struct Strategy: ParseStrategy, Sendable {
-    public let locale: Locale
-    public let lenient: Bool
-    public func parse(_ value: String) throws -> Value {
-      guard let v = _parseNumber(value, locale: locale, lenient: lenient) else {
-        throw _FormatError(description: "Cannot parse \(value) as a number")
-      }
-      return Value(v)
-    }
+/// Reads what a floating-point format writes.
+public struct FloatingPointParseStrategy<Format: FormatStyle>: ParseStrategy where Format.FormatInput: BinaryFloatingPoint {
+  public var formatStyle: Format
+  public var lenient: Bool
+  internal var _locale: Locale
+  internal var _kind: _NumberKind
+  internal init(_ format: Format, lenient: Bool, locale: Locale, _ kind: _NumberKind) {
+    formatStyle = format
+    self.lenient = lenient
+    _locale = locale
+    _kind = kind
   }
-  public var parseStrategy: Strategy { return Strategy(locale: locale, lenient: true) }
+  public func parse(_ value: String) throws -> Format.FormatInput {
+    guard let n = _parse(value, _kind, locale: _locale, lenient: lenient) else {
+      throw _numberError(value, "String should adhere to the specified format, such as \(formatStyle.format(3.14))")
+    }
+    if case .percent = _kind { return Format.FormatInput(n.hundredth) }
+    return Format.FormatInput(n.double)
+  }
 }
-extension IntegerFormatStyle: ParseableFormatStyle {
-  public struct Strategy: ParseStrategy, Sendable {
-    public let locale: Locale
-    public let lenient: Bool
-    public func parse(_ value: String) throws -> Value {
-      guard let v = _parseNumber(value, locale: locale, lenient: lenient), v == v.rounded(.towardZero),
-            let i = Value(exactly: v) else {
-        throw _FormatError(description: "Cannot parse \(value) as an integer")
-      }
+extension FloatingPointParseStrategy: Sendable where Format: Sendable {}
+extension FloatingPointParseStrategy {
+  public init<Value>(format: Format, lenient: Bool = true) where Format == FloatingPointFormatStyle<Value> {
+    self.init(format, lenient: lenient, locale: format.locale, .number)
+  }
+  public init<Value>(format: Format, lenient: Bool = true) where Format == FloatingPointFormatStyle<Value>.Percent {
+    self.init(format, lenient: lenient, locale: format.locale, .percent)
+  }
+  public init<Value>(format: Format, lenient: Bool = true) where Format == FloatingPointFormatStyle<Value>.Currency {
+    self.init(format, lenient: lenient, locale: format.locale, .currency(format.currencyCode))
+  }
+}
+/// Reads what an integer format writes; a fraction is cut off.
+public struct IntegerParseStrategy<Format: FormatStyle>: ParseStrategy where Format.FormatInput: BinaryInteger {
+  public var formatStyle: Format
+  public var lenient: Bool
+  internal var _locale: Locale
+  internal var _kind: _NumberKind
+  internal init(_ format: Format, lenient: Bool, locale: Locale, _ kind: _NumberKind) {
+    formatStyle = format
+    self.lenient = lenient
+    _locale = locale
+    _kind = kind
+  }
+  public func parse(_ value: String) throws -> Format.FormatInput {
+    guard let n = _parse(value, _kind, locale: _locale, lenient: lenient) else {
+      throw _numberError(value, "String should adhere to the specified format, such as \(formatStyle.format(123))")
+    }
+    let outside = "The number does not fall within the valid bounds of the specified output type"
+    if n.isWhole, let i = Int64(n.text).flatMap({ Format.FormatInput(exactly: $0) }) ?? UInt64(n.text).flatMap({ Format.FormatInput(exactly: $0) }) {
       return i
     }
+    guard n.double.magnitude < 0x1p53 else { throw _numberError(value, "The number does not fall within the lossless floating-point range") }
+    guard let i = Format.FormatInput(exactly: n.double.rounded(.towardZero)) else { throw _numberError(value, outside) }
+    return i
   }
-  public var parseStrategy: Strategy { return Strategy(locale: locale, lenient: true) }
+}
+extension IntegerParseStrategy: Sendable where Format: Sendable {}
+extension IntegerParseStrategy {
+  public init<Value>(format: Format, lenient: Bool = true) where Format == IntegerFormatStyle<Value> {
+    self.init(format, lenient: lenient, locale: format.locale, .number)
+  }
+  public init<Value>(format: Format, lenient: Bool = true) where Format == IntegerFormatStyle<Value>.Percent {
+    self.init(format, lenient: lenient, locale: format.locale, .percent)
+  }
+  public init<Value>(format: Format, lenient: Bool = true) where Format == IntegerFormatStyle<Value>.Currency {
+    self.init(format, lenient: lenient, locale: format.locale, .currency(format.currencyCode))
+  }
+}
+extension FloatingPointFormatStyle: ParseableFormatStyle {
+  public var parseStrategy: FloatingPointParseStrategy<FloatingPointFormatStyle<Value>> {
+    return FloatingPointParseStrategy(format: self, lenient: true)
+  }
+}
+extension FloatingPointFormatStyle.Percent: ParseableFormatStyle {
+  public var parseStrategy: FloatingPointParseStrategy<FloatingPointFormatStyle<Value>.Percent> {
+    return FloatingPointParseStrategy(format: self, lenient: true)
+  }
+}
+extension IntegerFormatStyle: ParseableFormatStyle {
+  public var parseStrategy: IntegerParseStrategy<IntegerFormatStyle<Value>> { return IntegerParseStrategy(format: self, lenient: true) }
+}
+extension IntegerFormatStyle.Percent: ParseableFormatStyle {
+  public var parseStrategy: IntegerParseStrategy<IntegerFormatStyle<Value>.Percent> { return IntegerParseStrategy(format: self, lenient: true) }
 }
 
 /// A localized number inside a regex: digits with the locale's grouping and
@@ -506,7 +674,7 @@ extension FloatingPointFormatStyle: RegexComponent {
     func esc(_ s: String) -> String { return s.map { "\\" + String($0) }.joined() }
     let pattern = "[-+]?[0-9](?:[0-9]|\(esc(group)))*(?:\(esc(dec))[0-9]+)?"
     let loc = locale
-    return Regex(_bittenPattern: pattern) { text in _parseNumber(String(text), locale: loc, lenient: true).map { Value($0) } }
+    return Regex(_bittenPattern: pattern) { text in _NumberText(text, locale: loc, lenient: true).map { Value($0.double) } }
   }
 }
 
@@ -517,38 +685,124 @@ extension RegexComponent where Self == FloatingPointFormatStyle<Double> {
 }
 
 extension FormatStyle where Self == FloatingPointFormatStyle<Double> {
-  public static var number: FloatingPointFormatStyle<Double> { return FloatingPointFormatStyle() }
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
 }
 extension FormatStyle where Self == FloatingPointFormatStyle<Double>.Percent {
-  public static var percent: FloatingPointFormatStyle<Double>.Percent { return .init() }
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
 }
-extension FormatStyle where Self == FloatingPointFormatStyle<Double>.Currency {
-  public static func currency(code: String) -> FloatingPointFormatStyle<Double>.Currency { return .init(code: code) }
+extension FormatStyle where Self == FloatingPointFormatStyle<Float> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == FloatingPointFormatStyle<Float>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
 }
 extension FormatStyle where Self == IntegerFormatStyle<Int> {
-  public static var number: IntegerFormatStyle<Int> { return IntegerFormatStyle() }
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
 }
 extension FormatStyle where Self == IntegerFormatStyle<Int>.Percent {
-  public static var percent: IntegerFormatStyle<Int>.Percent { return .init() }
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
 }
-extension FormatStyle where Self == IntegerFormatStyle<Int>.Currency {
-  public static func currency(code: String) -> IntegerFormatStyle<Int>.Currency { return .init(code: code) }
+extension FormatStyle where Self == IntegerFormatStyle<Int8> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<Int8>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<Int16> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<Int16>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<Int32> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<Int32>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<Int64> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<Int64>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt8> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt8>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt16> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt16>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt32> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt32>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt64> {
+  @_alwaysEmitIntoClient public static var number: Self { return Self() }
+}
+extension FormatStyle where Self == IntegerFormatStyle<UInt64>.Percent {
+  @_alwaysEmitIntoClient public static var percent: Self { return Self() }
+}
+extension FormatStyle {
+  @_alwaysEmitIntoClient
+  public static func currency<Value>(code: String) -> Self where Self == FloatingPointFormatStyle<Value>.Currency { return Self(code: code) }
+  public static func currency<V: BinaryInteger>(code: String) -> Self where Self == IntegerFormatStyle<V>.Currency { return Self(code: code) }
+}
+extension FloatingPointFormatStyle.Currency: ParseableFormatStyle {
+  public var parseStrategy: FloatingPointParseStrategy<FloatingPointFormatStyle<Value>.Currency> {
+    return FloatingPointParseStrategy(format: self, lenient: true)
+  }
+}
+extension IntegerFormatStyle.Currency: ParseableFormatStyle {
+  public var parseStrategy: IntegerParseStrategy<IntegerFormatStyle<Value>.Currency> { return IntegerParseStrategy(format: self, lenient: true) }
 }
 
 extension BinaryInteger {
   public func formatted() -> String { return IntegerFormatStyle<Self>().format(self) }
+  /// The value in another integer type's format.
+  public func formatted<S: FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput: BinaryInteger {
+    return style.format(S.FormatInput(self))
+  }
   public func formatted<S: FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput == Self { return style.format(self) }
   public init(_ value: String, format: IntegerFormatStyle<Self>, lenient: Bool = true) throws {
-    self = try IntegerFormatStyle<Self>.Strategy(locale: format.locale, lenient: lenient).parse(value)
+    self = try IntegerParseStrategy(format: format, lenient: lenient).parse(value)
+  }
+  public init(_ value: String, format: IntegerFormatStyle<Self>.Percent, lenient: Bool = true) throws {
+    self = try IntegerParseStrategy(format: format, lenient: lenient).parse(value)
+  }
+  public init(_ value: String, format: IntegerFormatStyle<Self>.Currency, lenient: Bool = true) throws {
+    self = try IntegerParseStrategy(format: format, lenient: lenient).parse(value)
+  }
+  public init<S: ParseStrategy>(_ value: S.ParseInput, strategy: S) throws where S.ParseOutput: BinaryInteger {
+    self = Self(try strategy.parse(value))
   }
 }
 extension BinaryFloatingPoint {
   public func formatted() -> String { return FloatingPointFormatStyle<Self>().format(self) }
   public func formatted<S: FormatStyle>(_ style: S) -> S.FormatOutput where S.FormatInput == Self { return style.format(self) }
   public init(_ value: String, format: FloatingPointFormatStyle<Self>, lenient: Bool = true) throws {
-    guard let v = _parseNumber(value, locale: format.locale, lenient: lenient) else {
-      throw _FormatError(description: "Cannot parse \(value) as a number")
-    }
-    self.init(v)
+    self = try FloatingPointParseStrategy(format: format, lenient: lenient).parse(value)
+  }
+  public init(_ value: String, format: FloatingPointFormatStyle<Self>.Percent, lenient: Bool = true) throws {
+    self = try FloatingPointParseStrategy(format: format, lenient: lenient).parse(value)
+  }
+  public init(_ value: String, format: FloatingPointFormatStyle<Self>.Currency, lenient: Bool = true) throws {
+    self = try FloatingPointParseStrategy(format: format, lenient: lenient).parse(value)
+  }
+  public init<S: ParseStrategy>(_ value: S.ParseInput, strategy: S) throws where S.ParseOutput: BinaryFloatingPoint {
+    self = Self(try strategy.parse(value))
   }
 }

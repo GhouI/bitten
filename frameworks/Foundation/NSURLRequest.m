@@ -30,6 +30,7 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
     NSString *_HTTPMethod;
     NSMutableDictionary<NSString *, NSString *> *_headers;
     NSData *_HTTPBody;
+    NSInputStream *_HTTPBodyStream;
     NSMutableDictionary<NSString *, id> *_protocolProperties;
     BOOL _allowsCellular, _allowsExpensive, _allowsConstrained, _http3, _dnssec, _cookies, _pipelining;
 }
@@ -60,6 +61,7 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
     r->_HTTPMethod = _HTTPMethod;
     r->_headers = [NSMutableDictionary dictionaryWithDictionary:_headers];
     r->_HTTPBody = _HTTPBody;
+    r->_HTTPBodyStream = _HTTPBodyStream;
     if (_protocolProperties) r->_protocolProperties = [NSMutableDictionary dictionaryWithDictionary:_protocolProperties];
     r->_allowsCellular = _allowsCellular;
     r->_allowsExpensive = _allowsExpensive;
@@ -95,6 +97,7 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
 - (NSDictionary<NSString *, NSString *> *)allHTTPHeaderFields { return _headers.count ? [_headers copy] : nil; }
 - (NSString *)valueForHTTPHeaderField:(NSString *)f { return BNHeaderValue(_headers, f); }
 - (NSData *)HTTPBody { return _HTTPBody; }
+- (NSInputStream *)HTTPBodyStream { return _HTTPBodyStream; }
 - (BOOL)HTTPShouldHandleCookies { return _cookies; }
 - (BOOL)HTTPShouldUsePipelining { return _pipelining; }
 - (id)_bn_protocolProperty:(NSString *)key { return _protocolProperties[key]; }
@@ -187,7 +190,7 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
 @implementation NSMutableURLRequest
 @dynamic URL, cachePolicy, timeoutInterval, mainDocumentURL, networkServiceType, allowsCellularAccess,
     allowsExpensiveNetworkAccess, allowsConstrainedNetworkAccess, assumesHTTP3Capable, attribution,
-    requiresDNSSECValidation, HTTPMethod, allHTTPHeaderFields, HTTPBody, HTTPShouldHandleCookies, HTTPShouldUsePipelining;
+    requiresDNSSECValidation, HTTPMethod, allHTTPHeaderFields, HTTPBody, HTTPBodyStream, HTTPShouldHandleCookies, HTTPShouldUsePipelining;
 - (id)copyWithZone:(NSZone *)zone {
     NSURLRequest *r = [[NSURLRequest alloc] initWithURL:_URL];
     [self _bn_copyInto:r];
@@ -219,7 +222,15 @@ NSString *BNHeaderKey(NSDictionary *h, NSString *name) {
     if (k) _headers[k] = [NSString stringWithFormat:@"%@,%@", _headers[k], v];
     else _headers[f] = [v copy];
 }
-- (void)setHTTPBody:(NSData *)b { _HTTPBody = [b copy]; }
+/* A request has one body: data or a stream. */
+- (void)setHTTPBody:(NSData *)b {
+    _HTTPBody = [b copy];
+    _HTTPBodyStream = nil;
+}
+- (void)setHTTPBodyStream:(NSInputStream *)s {
+    _HTTPBodyStream = s;
+    _HTTPBody = nil;
+}
 - (void)setHTTPShouldHandleCookies:(BOOL)b { _cookies = b; }
 - (void)setHTTPShouldUsePipelining:(BOOL)b { _pipelining = b; }
 - (void)_bn_setProtocolProperty:(id)value forKey:(NSString *)key {

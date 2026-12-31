@@ -67,8 +67,12 @@ extension Date {
     public var calendar: Calendar
     internal var _fields: [String: Int] = [:]
 
+    public var capitalizationContext: FormatStyleCapitalizationContext
+
     public init(date: DateStyle? = nil, time: TimeStyle? = nil, locale: Locale = .autoupdatingCurrent,
-                calendar: Calendar = .autoupdatingCurrent, timeZone: Foundation.TimeZone = .autoupdatingCurrent) {
+                calendar: Calendar = .autoupdatingCurrent, timeZone: Foundation.TimeZone = .autoupdatingCurrent,
+                capitalizationContext: FormatStyleCapitalizationContext = .unknown) {
+      self.capitalizationContext = capitalizationContext
       self.date = date
       self.time = time
       self.locale = locale
@@ -299,6 +303,9 @@ extension Date.FormatStyle: Codable {
 }
 
 extension FormatStyle where Self == Date.FormatStyle {
+  public static var dateTime: Date.FormatStyle { return Date.FormatStyle() }
+}
+extension ParseableFormatStyle where Self == Date.FormatStyle {
   public static var dateTime: Date.FormatStyle { return Date.FormatStyle() }
 }
 

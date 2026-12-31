@@ -60,6 +60,7 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
     @synchronized(self) {
         if (_invalidating) {
             t->_state = NSURLSessionTaskStateCompleted;
+            t->_sessionWhileRunning = nil;
             return t;
         }
         [_tasks addObject:t];
@@ -149,6 +150,11 @@ NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnava
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)r fromData:(NSData *)d {
     NSURLSessionUploadTask *t = [[NSURLSessionUploadTask alloc] initWithBNSession:self request:[self _bn_request:r]];
     t->_uploadData = d ? [d copy] : [NSData data];
+    return [self _bn_add:t];
+}
+- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:(NSURLRequest *)r {
+    NSURLSessionUploadTask *t = [[NSURLSessionUploadTask alloc] initWithBNSession:self request:[self _bn_request:r]];
+    t->_uploadStreamed = YES;
     return [self _bn_add:t];
 }
 - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)r {

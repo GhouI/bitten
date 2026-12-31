@@ -135,6 +135,8 @@ CGRect CGContextConvertRectToUserSpace(CGContextRef _Nullable c, CGRect rect);
 void CGContextSetCharacterSpacing(CGContextRef _Nullable c, CGFloat spacing);
 void CGContextSetTextPosition(CGContextRef _Nullable c, CGFloat x, CGFloat y);
 CGPoint CGContextGetTextPosition(CGContextRef _Nullable c);
+void CGContextShowGlyphsAtPositions(CGContextRef _Nullable c, const CGGlyph *_Nullable glyphs, const CGPoint *_Nullable positions,
+    size_t count);
 void CGContextSetTextMatrix(CGContextRef _Nullable c, CGAffineTransform t);
 CGAffineTransform CGContextGetTextMatrix(CGContextRef _Nullable c);
 void CGContextSetTextDrawingMode(CGContextRef _Nullable c, CGTextDrawingMode mode);

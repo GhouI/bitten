@@ -33,7 +33,7 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
     set { _minimumDaysInFirstWeek = newValue }
   }
 
-  public init(identifier: Identifier) {
+  public init(identifier: __shared Identifier) {
     self.identifier = identifier
     timeZone = TimeZone.current
     locale = Locale.current
@@ -580,6 +580,19 @@ public struct Calendar: Hashable, Equatable, Sendable, CustomStringConvertible, 
     return minimumRange(of: component)
   }
 
+  /// The time from one set of components to another, each a date in this
+  /// calendar (or in its own, when it has one).
+  public func dateComponents(_ components: Set<Component>, from start: DateComponents, to end: DateComponents) -> DateComponents {
+    func date(_ c: DateComponents) -> Date? { return (c.calendar ?? self).date(from: c) }
+    guard let a = date(start), let b = date(end) else { return DateComponents() }
+    return dateComponents(components, from: a, to: b)
+  }
+  public func dateInterval(of component: Component, start: inout Date, interval: inout TimeInterval, for date: Date) -> Bool {
+    guard let found = dateInterval(of: component, for: date) else { return false }
+    start = found.start
+    interval = found.duration
+    return true
+  }
   public func dateInterval(of component: Component, for date: Date) -> DateInterval? {
     let f = fields(date)
     let start: Date?

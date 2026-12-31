@@ -263,6 +263,46 @@ public struct URLComponents: Hashable, Equatable, Sendable, CustomStringConverti
     if let f = _fragment { out += "#" + f }
     return out
   }
+  // Where each part is in `string`.
+  private enum _Part: Int { case scheme, user, password, host, port, path, query, fragment }
+  private func _range(_ part: _Part) -> Range<String.Index>? {
+    guard let whole = string else { return nil }
+    let authority = _host != nil || _user != nil || _password != nil || _port != nil
+    // each part with the punctuation before it, in order
+    var parts: [(_Part, String, String?)] = [(.scheme, "", _scheme)]
+    if _scheme != nil { parts.append((.scheme, ":", nil)) }
+    if authority {
+      parts.append((.scheme, "//", nil))
+      if let u = _user {
+        parts.append((.user, "", u))
+        if let p = _password { parts.append((.password, ":", p)) }
+        parts.append((.scheme, "@", nil))
+      }
+      parts.append((.host, "", _host))
+      if let p = _port { parts.append((.port, ":", "\(p)")) }
+    }
+    parts.append((.path, "", _path))
+    if let q = _query { parts.append((.query, "?", q)) }
+    if let f = _fragment { parts.append((.fragment, "#", f)) }
+    var at = whole.startIndex
+    for (kind, before, text) in parts {
+      at = whole.utf8.index(at, offsetBy: before.utf8.count)
+      guard let text else { continue }
+      let end = whole.utf8.index(at, offsetBy: text.utf8.count)
+      if kind == part { return at..<end }
+      at = end
+    }
+    return nil
+  }
+  public var rangeOfScheme: Range<String.Index>? { return _range(.scheme) }
+  public var rangeOfUser: Range<String.Index>? { return _range(.user) }
+  public var rangeOfPassword: Range<String.Index>? { return _range(.password) }
+  public var rangeOfHost: Range<String.Index>? { return _range(.host) }
+  public var rangeOfPort: Range<String.Index>? { return _range(.port) }
+  public var rangeOfPath: Range<String.Index>? { return _range(.path) }
+  public var rangeOfQuery: Range<String.Index>? { return _range(.query) }
+  public var rangeOfFragment: Range<String.Index>? { return _range(.fragment) }
+
   public var url: URL? {
     guard let s = string else { return nil }
     // No parts at all is the empty URL reference, which URL(string:) refuses.

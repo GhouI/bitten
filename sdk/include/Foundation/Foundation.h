@@ -655,13 +655,16 @@ enum {
     NSPropertyListWriteStreamError = 3851, NSPropertyListWriteInvalidError = 3852, NSFeatureUnsupportedError = 3328,
     NSCoderReadCorruptError = 4864, NSCoderValueNotFoundError = 4865, NSCoderInvalidValueError = 4866
 };
+typedef NSString *NSErrorUserInfoKey;
 __attribute__((swift_bridge("Swift.Error")))
 @interface NSError : NSObject <NSCopying>
-+ (instancetype)errorWithDomain:(NSErrorDomain)domain code:(NSInteger)code userInfo:(nullable NSDictionary *)userInfo;
-- (instancetype)initWithDomain:(NSErrorDomain)domain code:(NSInteger)code userInfo:(nullable NSDictionary *)userInfo;
++ (instancetype)errorWithDomain:(NSErrorDomain)domain code:(NSInteger)code
+                         userInfo:(nullable NSDictionary<NSErrorUserInfoKey, id> *)userInfo;
+- (instancetype)initWithDomain:(NSErrorDomain)domain code:(NSInteger)code
+                         userInfo:(nullable NSDictionary<NSErrorUserInfoKey, id> *)userInfo;
 @property (readonly, copy) NSErrorDomain domain;
 @property (readonly) NSInteger code;
-@property (nullable, readonly, copy) NSDictionary *userInfo;
+@property (readonly, copy) NSDictionary<NSErrorUserInfoKey, id> *userInfo;
 @property (readonly, copy) NSString *localizedDescription;
 @property (readonly, copy) NSString *localizedFailureReason;
 @property (nullable, readonly, copy) NSString *localizedRecoverySuggestion;
@@ -921,7 +924,7 @@ NSArray<NSString *> *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory d
 typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {
     NSDirectoryEnumerationSkipsSubdirectoryDescendants = 1, NSDirectoryEnumerationSkipsPackageDescendants = 2,
     NSDirectoryEnumerationSkipsHiddenFiles = 4
-};
+} NS_SWIFT_NAME(FileManager.DirectoryEnumerationOptions);
 typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
     NSFileManagerItemReplacementUsingNewMetadataOnly = 1UL << 0,
     NSFileManagerItemReplacementWithoutDeletingBackupItem = 1UL << 1
@@ -930,6 +933,7 @@ typedef NS_OPTIONS(NSUInteger, NSVolumeEnumerationOptions) {
     NSVolumeEnumerationSkipHiddenVolumes = 1UL << 1,
     NSVolumeEnumerationProduceFileReferenceURLs = 1UL << 2
 } NS_SWIFT_NAME(FileManager.VolumeEnumerationOptions);
+NS_SWIFT_NAME(FileManager.DirectoryEnumerator)
 @interface NSDirectoryEnumerator<ObjectType> : NSEnumerator<ObjectType>
 @property (nullable, readonly, copy) NSDictionary<NSFileAttributeKey, id> *fileAttributes;
 @property (nullable, readonly, copy) NSDictionary<NSFileAttributeKey, id> *directoryAttributes;
@@ -990,7 +994,8 @@ NS_SWIFT_NAME(FileManager)
 - (nullable NSDirectoryEnumerator<NSURL *> *)enumeratorAtURL:(NSURL *)url
                                   includingPropertiesForKeys:(nullable NSArray<NSURLResourceKey> *)keys
                                                      options:(NSDirectoryEnumerationOptions)mask
-                                                errorHandler:(nullable BOOL (^)(NSURL *url, NSError *error))handler;
+                                                errorHandler:(nullable BOOL (^)(NSURL *url, NSError *error))handler
+    NS_SWIFT_NAME(__enumerator(at:includingPropertiesForKeys:options:errorHandler:));
 - (NSArray<NSURL *> *)URLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domainMask;
 - (nullable NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain
                   appropriateForURL:(nullable NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error;
@@ -1054,7 +1059,7 @@ typedef NS_ENUM(NSUInteger, NSLocaleLanguageDirection) {
     NSLocaleLanguageDirectionRightToLeft = 2,
     NSLocaleLanguageDirectionTopToBottom = 3,
     NSLocaleLanguageDirectionBottomToTop = 4
-};
+} NS_SWIFT_NAME(NSLocale.LanguageDirection);
 /* Toll-free bridged to CFLocale; here a locale is its identifier. */
 __attribute__((swift_bridge("Foundation.Locale")))
 @interface NSLocale : NSObject <NSCopying>
@@ -1335,7 +1340,7 @@ NS_SWIFT_NAME(Bundle)
 - (nullable NSArray<NSURL *> *)URLsForResourcesWithExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath localization:(nullable NSString *)localizationName
     NS_SWIFT_NAME(urls(forResourcesWithExtension:subdirectory:localization:));
 - (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName;
-- (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName localizations:(NSArray<NSString *> *)localizations;
+- (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName localizations:(NSArray<NSString *> *)localizations NS_REFINED_FOR_SWIFT;
 + (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext inDirectory:(NSString *)bundlePath;
 + (NSArray<NSString *> *)pathsForResourcesOfType:(nullable NSString *)ext inDirectory:(NSString *)bundlePath;
 + (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext subdirectory:(nullable NSString *)subpath inBundleWithURL:(NSURL *)bundleURL;
@@ -2118,7 +2123,7 @@ extern NSExceptionName const NSInvalidArchiveOperationException, NSInvalidUnarch
 + (nullable NSDictionary *)unarchivedDictionaryWithKeysOfClasses:(NSSet<Class> *)keyClasses objectsOfClasses:(NSSet<Class> *)valueClasses
                                                         fromData:(NSData *)data error:(NSError **)error;
 + (nullable id)unarchiveObjectWithData:(NSData *)data;
-+ (nullable id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error;
++ (nullable id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
 + (nullable id)unarchiveObjectWithFile:(NSString *)path;
 - (nullable instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error;
 - (instancetype)initForReadingWithData:(NSData *)data;
@@ -2132,21 +2137,23 @@ extern NSExceptionName const NSInvalidArchiveOperationException, NSInvalidUnarch
 - (void)finishDecoding;
 @end
 
-typedef NSString *NSStreamPropertyKey NS_TYPED_EXTENSIBLE_ENUM;
+typedef NSString *NSStreamPropertyKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(Stream.PropertyKey);
 typedef NS_ENUM(NSUInteger, NSStreamStatus) {
     NSStreamStatusNotOpen = 0, NSStreamStatusOpening, NSStreamStatusOpen, NSStreamStatusReading,
     NSStreamStatusWriting, NSStreamStatusAtEnd, NSStreamStatusClosed, NSStreamStatusError
-};
+} NS_SWIFT_NAME(Stream.Status);
 typedef NS_OPTIONS(NSUInteger, NSStreamEvent) {
     NSStreamEventNone = 0, NSStreamEventOpenCompleted = 1UL << 0, NSStreamEventHasBytesAvailable = 1UL << 1,
     NSStreamEventHasSpaceAvailable = 1UL << 2, NSStreamEventErrorOccurred = 1UL << 3, NSStreamEventEndEncountered = 1UL << 4
-};
+} NS_SWIFT_NAME(Stream.Event);
 extern NSStreamPropertyKey const NSStreamDataWrittenToMemoryStreamKey, NSStreamFileCurrentOffsetKey;
 @class NSStream, NSRunLoop;
+NS_SWIFT_NAME(StreamDelegate)
 @protocol NSStreamDelegate <NSObject>
 @optional
 - (void)stream:(NSStream *)aStream handleEvent:(NSStreamEvent)eventCode;
 @end
+NS_SWIFT_NAME(Stream)
 @interface NSStream : NSObject
 - (void)open;
 - (void)close;
@@ -2158,6 +2165,7 @@ extern NSStreamPropertyKey const NSStreamDataWrittenToMemoryStreamKey, NSStreamF
 @property (readonly) NSStreamStatus streamStatus;
 @property (nullable, readonly, copy) NSError *streamError;
 @end
+NS_SWIFT_NAME(InputStream)
 @interface NSInputStream : NSStream
 + (nullable instancetype)inputStreamWithData:(NSData *)data;
 + (nullable instancetype)inputStreamWithFileAtPath:(NSString *)path;
@@ -2169,6 +2177,7 @@ extern NSStreamPropertyKey const NSStreamDataWrittenToMemoryStreamKey, NSStreamF
 - (BOOL)getBuffer:(uint8_t *_Nullable *_Nonnull)buffer length:(NSUInteger *)len;
 @property (readonly) BOOL hasBytesAvailable;
 @end
+NS_SWIFT_NAME(OutputStream)
 @interface NSOutputStream : NSStream
 + (instancetype)outputStreamToMemory;
 + (instancetype)outputStreamToBuffer:(uint8_t *)buffer capacity:(NSUInteger)capacity;
@@ -2243,6 +2252,7 @@ extern NSString *const NSProgressFileOperationKindDownloading, *const NSProgress
 typedef void (^NSProgressUnpublishingHandler)(void);
 @class NSProgress;
 typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(NSProgress *progress);
+NS_SWIFT_NAME(Progress)
 @interface NSProgress : NSObject
 + (nullable NSProgress *)currentProgress;
 + (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount;
@@ -2277,7 +2287,10 @@ typedef NSProgressUnpublishingHandler _Nullable (^NSProgressPublishingHandler)(N
 @property (null_resettable, copy) NSString *localizedAdditionalDescription;
 @property (nullable, copy) NSString *fileOperationKind;
 @property (nullable, copy) NSURL *fileURL;
-@property (nullable, copy) NSNumber *fileTotalCount, *fileCompletedCount, *throughput, *estimatedTimeRemaining;
+@property (nullable, copy) NSNumber *fileTotalCount NS_REFINED_FOR_SWIFT;
+@property (nullable, copy) NSNumber *fileCompletedCount NS_REFINED_FOR_SWIFT;
+@property (nullable, copy) NSNumber *throughput NS_REFINED_FOR_SWIFT;
+@property (nullable, copy) NSNumber *estimatedTimeRemaining NS_REFINED_FOR_SWIFT;
 - (void)publish;
 - (void)unpublish;
 + (id)addSubscriberForFileURL:(NSURL *)url withPublishingHandler:(NSProgressPublishingHandler)publishingHandler;
@@ -2329,8 +2342,8 @@ typedef void (^NSItemProviderLoadHandler)(NSItemProviderCompletionHandler _Null_
 - (nullable NSProgress *)loadInPlaceFileRepresentationForTypeIdentifier:(NSString *)typeIdentifier
                                                      completionHandler:(void (^)(NSURL *_Nullable url, BOOL isInPlace,
                                                                                  NSError *_Nullable error))completionHandler;
-- (BOOL)canLoadObjectOfClass:(Class)aClass;
-- (NSProgress *)loadObjectOfClass:(Class)aClass
+- (BOOL)canLoadObjectOfClass:(Class<NSItemProviderReading>)aClass;
+- (NSProgress *)loadObjectOfClass:(Class<NSItemProviderReading>)aClass
                 completionHandler:(void (^)(id _Nullable object, NSError *_Nullable error))completionHandler;
 - (void)loadItemForTypeIdentifier:(NSString *)typeIdentifier options:(nullable NSDictionary *)options
                 completionHandler:(void (^_Nullable)(id _Nullable item, NSError *_Null_unspecified error))completionHandler;
@@ -2389,6 +2402,16 @@ extern NSString *const NSExtensionItemAttributedTitleKey, *const NSExtensionItem
 - (NSMutableSet *)mutableSetValueForKeyPath:(NSString *)keyPath;
 - (NSMutableOrderedSet *)mutableOrderedSetValueForKey:(NSString *)key;
 - (NSMutableOrderedSet *)mutableOrderedSetValueForKeyPath:(NSString *)keyPath;
+@end
+@interface NSObject (NSScriptKeyValueCoding)
+- (nullable id)valueAtIndex:(NSUInteger)index inPropertyWithKey:(NSString *)key;
+- (nullable id)valueWithName:(NSString *)name inPropertyWithKey:(NSString *)key;
+- (nullable id)valueWithUniqueID:(id)uniqueID inPropertyWithKey:(NSString *)key;
+- (void)insertValue:(id)value atIndex:(NSUInteger)index inPropertyWithKey:(NSString *)key;
+- (void)removeValueAtIndex:(NSUInteger)index fromPropertyWithKey:(NSString *)key;
+- (void)replaceValueAtIndex:(NSUInteger)index inPropertyWithKey:(NSString *)key withValue:(id)value;
+- (void)insertValue:(id)value inPropertyWithKey:(NSString *)key;
+- (nullable id)coerceValue:(nullable id)value forKey:(NSString *)key;
 @end
 typedef NS_ENUM(NSUInteger, NSKeyValueSetMutationKind) {
     NSKeyValueUnionSetMutation = 1, NSKeyValueMinusSetMutation, NSKeyValueIntersectSetMutation, NSKeyValueSetSetMutation
@@ -2818,7 +2841,7 @@ typedef NS_OPTIONS(NSUInteger, NSCalendarOptions) {
 @property (nullable, copy) NSTimeZone *timeZone;
 @property NSInteger era, year, month, day, hour, minute, second, nanosecond;
 @property NSInteger weekday, weekdayOrdinal, quarter, weekOfMonth, weekOfYear, yearForWeekOfYear, dayOfYear;
-@property BOOL leapMonth;
+@property (getter=isLeapMonth) BOOL leapMonth;
 @property (nullable, readonly, copy) NSDate *date;
 - (NSInteger)valueForComponent:(NSCalendarUnit)unit;
 - (void)setValue:(NSInteger)value forComponent:(NSCalendarUnit)unit;
@@ -3467,6 +3490,7 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSPersonNameComponents.h>
 #import <Foundation/NSZone.h>
 #import <Foundation/NSFileWrapper.h>
+#import <Foundation/NSUnit.h>
 
 #pragma clang assume_nonnull begin
 extern NSNotificationName const NSUbiquityIdentityDidChangeNotification;
