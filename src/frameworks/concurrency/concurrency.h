@@ -166,6 +166,7 @@ struct sw_task {
     int release_closure;
     int async_let;                /* owned by an async let: not reference counted by it */
     /* while this task waits */
+    sw_task *waiting_for;         /* the task whose value it waits for, not an async let */
     void *wait_dest;              /* where the awaited value goes */
     sw_task *wait_next;
     void *wait_resume;            /* the waiter's own continuation function */

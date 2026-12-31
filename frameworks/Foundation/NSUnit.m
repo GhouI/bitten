@@ -33,13 +33,25 @@
 - (NSUInteger)hash { return @(_coefficient).hash ^ @(_constant).hash; }
 @end
 
-/* value = reciprocal / base value: miles per gallon against litres per 100 km. */
-@interface NSUnitConverterReciprocal : NSUnitConverterLinear
+/* value = reciprocal / base value: miles per gallon against litres per 100 km.
+ * Not a linear converter: what writes a linear one down by its coefficient
+ * must not take it for one. */
+@interface NSUnitConverterReciprocal : NSUnitConverter <NSSecureCoding>
+@property (readonly) double reciprocal;
+- (instancetype)initWithReciprocal:(double)reciprocal;
 @end
 @implementation NSUnitConverterReciprocal
-- (double)baseUnitValueFromValue:(double)value { return self.coefficient / value; }
-- (double)valueFromBaseUnitValue:(double)value { return self.coefficient / value; }
-- (BOOL)isEqual:(id)other { return [other isKindOfClass:[NSUnitConverterReciprocal class]] && [super isEqual:other]; }
++ (BOOL)supportsSecureCoding { return YES; }
+- (instancetype)initWithReciprocal:(double)reciprocal {
+    if ((self = [super init])) _reciprocal = reciprocal;
+    return self;
+}
+- (instancetype)initWithCoder:(NSCoder *)coder { return [self initWithReciprocal:[coder decodeDoubleForKey:@"NS.reciprocal"]]; }
+- (void)encodeWithCoder:(NSCoder *)coder { [coder encodeDouble:_reciprocal forKey:@"NS.reciprocal"]; }
+- (double)baseUnitValueFromValue:(double)value { return _reciprocal / value; }
+- (double)valueFromBaseUnitValue:(double)value { return _reciprocal / value; }
+- (BOOL)isEqual:(id)other { return [other isKindOfClass:[NSUnitConverterReciprocal class]] && _reciprocal == [other reciprocal]; }
+- (NSUInteger)hash { return @(_reciprocal).hash; }
 @end
 
 @implementation NSUnit
@@ -61,6 +73,7 @@
 @end
 
 @implementation NSDimension
++ (BOOL)supportsSecureCoding { return YES; }
 + (instancetype)baseUnit {
     [NSException raise:NSInvalidArgumentException format:@"*** You must override baseUnit in your class %@ to define its base unit.", self];
     return nil;
@@ -84,17 +97,17 @@
 @end
 
 /* Each unit is made once. */
-#define UNIT(CONVERTER, NAME, SYMBOL, ...) \
+#define UNIT(NAME, SYMBOL, CONVERTER) \
     + (instancetype)NAME { \
         static id unit; \
         static dispatch_once_t once; \
         dispatch_once(&once, ^{ \
-            unit = [[self alloc] initWithSymbol:SYMBOL converter:[[CONVERTER alloc] initWithCoefficient:__VA_ARGS__]]; \
+            unit = [[self alloc] initWithSymbol:SYMBOL converter:CONVERTER]; \
         }); \
         return unit; \
     }
-#define LINEAR(...) UNIT(NSUnitConverterLinear, __VA_ARGS__)
-#define RECIPROCAL(...) UNIT(NSUnitConverterReciprocal, __VA_ARGS__)
+#define LINEAR(NAME, SYMBOL, ...) UNIT(NAME, SYMBOL, [[NSUnitConverterLinear alloc] initWithCoefficient:__VA_ARGS__])
+#define RECIPROCAL(NAME, SYMBOL, VALUE) UNIT(NAME, SYMBOL, [[NSUnitConverterReciprocal alloc] initWithReciprocal:VALUE])
 
 @implementation NSUnitAcceleration
 + (instancetype)baseUnit { return [self metersPerSecondSquared]; }

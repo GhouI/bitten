@@ -8,6 +8,14 @@
 - (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)rep;
 @end
 
+@interface NSSearchField (Test)
+@property BOOL centersPlaceholder;
+@end
+
+@interface NSSearchFieldCell (Test)
+- (instancetype)initWithCoder:(NSCoder *)coder;
+@end
+
 #define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); failed = 1; } } while (0)
 static int failed;
 
@@ -52,6 +60,24 @@ int main(void) {
                                            timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
         [field mouseDown:click];
         CHECK(!field.stringValue.length && target.sent == 1);
+        field.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"Filter"
+            attributes:@{NSFontAttributeName : field.font, NSForegroundColorAttributeName : NSColor.blackColor}];
+        CHECK(field.centersPlaceholder);
+        for (int center = 0; center < 2; center++) {
+            field.centersPlaceholder = center;
+            r = drawn(field);
+            CHECK(inked(r, 4, 20) && inked(r, 22, 50));
+            CHECK(!inked(r, 65, 95));
+        }
+        for (int explicit = 0; explicit < 2; explicit++) {
+            NSKeyedArchiver *out = [[NSKeyedArchiver alloc] initRequiringSecureCoding:NO];
+            [out encodeInt:0x14700041 forKey:@"NSCellFlags"];
+            if (explicit) [out encodeBool:NO forKey:@"NSDrawsBackground"];
+            [out finishEncoding];
+            NSKeyedUnarchiver *in = [[NSKeyedUnarchiver alloc] initForReadingFromData:out.encodedData error:NULL];
+            NSSearchFieldCell *cell = [[NSSearchFieldCell alloc] initWithCoder:in];
+            CHECK(cell.isBezeled && cell.drawsBackground == !explicit);
+        }
         if (!failed) printf("search field ok\n");
     }
     return failed;

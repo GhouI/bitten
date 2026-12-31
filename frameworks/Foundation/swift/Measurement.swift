@@ -16,6 +16,8 @@ extension Measurement where UnitType: Dimension {
   public func converted(to otherUnit: UnitType) -> Measurement<UnitType> {
     if unit.isEqual(otherUnit) { return Measurement(value: value, unit: otherUnit) }
     let base = unit.converter.baseUnitValue(fromValue: value)
+    // (the base unit's own converter is not asked: that of L/100km would invert)
+    if otherUnit.isEqual(type(of: unit).baseUnit()) { return Measurement(value: base, unit: otherUnit) }
     return Measurement(value: otherUnit.converter.value(fromBaseUnitValue: base), unit: otherUnit)
   }
   public mutating func convert(to otherUnit: UnitType) { self = converted(to: otherUnit) }
@@ -87,7 +89,10 @@ extension Measurement: Codable {
     try c.encode(value, forKey: .value)
     var u = c.nestedContainer(keyedBy: UnitKeys.self, forKey: .unit)
     try u.encode(unit.symbol, forKey: .symbol)
-    if let d = unit as? Dimension, let l = d.converter as? UnitConverterLinear {
+    if let d = unit as? Dimension {
+      guard let l = d.converter as? UnitConverterLinear else {
+        preconditionFailure("Cannot encode a UnitConverter that is not linear.")
+      }
       var lc = u.nestedContainer(keyedBy: LinearKeys.self, forKey: .converter)
       try lc.encode(l.coefficient, forKey: .coefficient)
       try lc.encode(l.constant, forKey: .constant)

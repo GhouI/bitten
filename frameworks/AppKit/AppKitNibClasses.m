@@ -36,7 +36,7 @@ static id decode(NSCoder *c, NSString *key, Class cls) {
 }
 static BOOL has(NSCoder *c, NSString *key) { return [c containsValueForKey:key]; }
 
-void bn_nib_decode_view(NSView *v, NSCoder *c) {
+void bn_nib_decode_view(NSView *v, NSCoder *c, BOOL customView) {
     if (has(c, @"NSvFlags")) {
         uint32_t f = (uint32_t)[c decodeIntForKey:@"NSvFlags"];
         v.autoresizingMask = (NSAutoresizingMaskOptions)(f & 0x3f);
@@ -46,7 +46,8 @@ void bn_nib_decode_view(NSView *v, NSCoder *c) {
     if (has(c, @"NSAutoresizingMask")) v.autoresizingMask = (NSAutoresizingMaskOptions)[c decodeIntegerForKey:@"NSAutoresizingMask"];
     if (has(c, @"NSHidden")) v.hidden = [c decodeBoolForKey:@"NSHidden"];
     NSArray *subviews = decode(c, @"NSSubviews", [NSArray class]);
-    for (id sub in subviews)
+    /* NSCustomView placeholders archive children frontmost first, unlike NSView. */
+    for (id sub in (customView ? (id)subviews.reverseObjectEnumerator : subviews))
         if ([sub isKindOfClass:[NSView class]] && sub != v && [sub superview] != v) [v addSubview:sub];
     NSString *s = decode(c, @"NSBounds", [NSString class]);
     if (s) v.bounds = NSRectFromString(s);
@@ -365,7 +366,7 @@ static const char kSegmentItems;
     self.borderType = [c decodeIntegerForKey:@"NSBorderType"];
     self.boxType = [c decodeIntegerForKey:@"NSBoxType"];
     self.titlePosition = [c decodeIntegerForKey:@"NSTitlePosition"];
-    self.transparent = [c decodeBoolForKey:@"NSTransparent"];
+    self.transparent = [c decodeBoolForKey:@"NSFullyTransparent"] || [c decodeBoolForKey:@"NSTransparent"];
     NSString *s = decode(c, @"NSOffsets", [NSString class]);
     if (s) self.contentViewMargins = NSSizeFromString(s);
     NSCell *title = decode(c, @"NSTitleCell", [NSCell class]);

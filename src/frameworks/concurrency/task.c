@@ -207,6 +207,7 @@ static SW_ASYNC void task_start_discarding(sw_actx *ctx SW_ACTX) {
 
 static void task_finish(sw_task *t, void *error);
 static uint8_t escalate(sw_task *t, uint8_t to);
+static void waited(sw_task *self);
 
 /* The resume function of every task's initial context: the task's
  * function has returned, with its error (if any) in r13. */
@@ -259,13 +260,17 @@ static void task_finish(sw_task *t, void *error) {
     while (waiters) {
         sw_task *w = waiters;
         waiters = w->wait_next;
+        waited(w); /* before t, which it names, can go */
         sw_task_resume_waiter(w, w->wait_error);
     }
     if (!async_let) sw_release((sw_heap_object *)t);
 }
 
-static uint8_t inherited_priority(void) {
-    if (sw_cur_task) return sw_cur_task->max_priority;
+/* What a task that asked for no priority gets: a detached one the default;
+ * others what their creator was made with, not what it was raised to. */
+static uint8_t inherited_priority(size_t flags) {
+    if (!(flags & (SW_TCF_CHILD | SW_TCF_INHERIT_CONTEXT))) return 0x15;
+    if (sw_cur_task) return sw_cur_task->base_priority;
     return sw_on_main_thread() ? 0x21 : 0x15;
 }
 
@@ -360,7 +365,7 @@ sw_task *sw_task_create_with(size_t flags, sw_option *options, const sw_metadata
     }
     pthread_mutex_init(&t->lock, NULL);
     uint8_t prio = flags & SW_TCF_PRIORITY_MASK;
-    if (!prio) prio = inherited_priority();
+    if (!prio) prio = inherited_priority(flags);
     if (!prio) prio = 0x15;
     t->base_priority = t->max_priority = prio;
     t->job.flags = SW_JOB_KIND_TASK | ((uint32_t)prio << 8) | SW_JOBF_FUTURE;
@@ -447,6 +452,22 @@ void sw_task_remove_child(sw_task *parent, sw_task *child) {
     task_unlock(parent);
 }
 
+/* Notes that this task is about to wait for `task`, and raises that to its
+ * own priority. A raise that comes while it waits is passed on by
+ * escalate(). (An async let is reached as a child.) */
+static void wait_for(sw_task *self, sw_task *task) {
+    task_lock(self);
+    if (!task->async_let) self->waiting_for = task;
+    uint8_t prio = self->max_priority;
+    task_unlock(self);
+    if (prio > task->max_priority) escalate(task, prio);
+}
+static void waited(sw_task *self) {
+    task_lock(self);
+    self->waiting_for = NULL;
+    task_unlock(self);
+}
+
 /* ---- futures -------------------------------------------------------------------------------
  * swift_task_future_wait(_throwing) use the "direct continuation"
  * convention: the caller passes its own context (r14), the function to
@@ -454,11 +475,11 @@ void sw_task_remove_child(sw_task *parent, sw_task *child) {
 SW_ASYNC void swift_task_future_wait(void *result, sw_actx *caller SW_ACTX, sw_task *task,
                                      sw_resume_fn resume, sw_actx *call_ctx) {
     sw_task *self = sw_cur_task;
-    /* what is waited for matters as much as who waits */
-    if (self->max_priority > task->max_priority) escalate(task, self->max_priority);
+    wait_for(self, task);
     task_lock(task);
     if (atomic_load(&task->status) & SW_TS_COMPLETE) {
         task_unlock(task);
+        waited(self);
         sw_task_deliver(task, result);
         return resume(caller);
     }
@@ -475,11 +496,11 @@ DX_EXPORT("_swift_task_future_wait", swift_task_future_wait);
 SW_ASYNC void swift_task_future_wait_throwing(void *result, sw_actx *caller SW_ACTX, sw_task *task,
                                               sw_throw_resume_fn resume, sw_actx *call_ctx) {
     sw_task *self = sw_cur_task;
-    /* what is waited for matters as much as who waits */
-    if (self->max_priority > task->max_priority) escalate(task, self->max_priority);
+    wait_for(self, task);
     task_lock(task);
     if (atomic_load(&task->status) & SW_TS_COMPLETE) {
         task_unlock(task);
+        waited(self);
         void *error = sw_task_deliver(task, result);
         return resume(caller, error);
     }
@@ -523,7 +544,7 @@ static struct sw_followers follow(sw_task *t, int escalation, uint32_t skip) {
     for (struct sw_cancel_record *r = t->records; r; r = r->next) f.nrecs += r->escalation == escalation;
     for (sw_task *c = t->first_child; c; c = c->next_sibling) f.nkids++;
     f.recs = malloc((f.nrecs + 1) * sizeof *f.recs);
-    f.kids = malloc((f.nkids + 1) * sizeof *f.kids);
+    f.kids = malloc((f.nkids + 2) * sizeof *f.kids);
     if (!f.recs || !f.kids) sw_concurrency_fatal("out of memory");
     f.nrecs = f.nkids = 0;
     for (struct sw_cancel_record *r = t->records; r; r = r->next) {
@@ -536,6 +557,10 @@ static struct sw_followers follow(sw_task *t, int escalation, uint32_t skip) {
         if (c->async_let) atomic_fetch_add(&c->cancel_pins, 1);
         else sw_retain((sw_heap_object *)c);
         f.kids[f.nkids++] = c;
+    }
+    if (escalation && t->waiting_for) {
+        sw_retain((sw_heap_object *)t->waiting_for);
+        f.kids[f.nkids++] = t->waiting_for;
     }
     task_unlock(t);
     return f;
@@ -563,7 +588,7 @@ void sw_task_cancel(sw_task *t) {
     free(f.kids);
 }
 
-/* Raises a task's priority, and its children's. */
+/* Raises a task's priority, its children's, and that of the task it waits for. */
 static uint8_t escalate(sw_task *t, uint8_t to) {
     task_lock(t);
     uint8_t from = t->max_priority;

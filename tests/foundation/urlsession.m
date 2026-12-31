@@ -1,10 +1,11 @@
 // URLSession against a local server (tests/foundation/urlserver.py): data
 // tasks, headers, redirects (followed, refused, too many), cookies, POST
-// and PUT bodies, streamed bodies, compressed bodies, downloads, delegates, cancelling,
+// and PUT bodies, uploads from files, streamed bodies and their progress, compressed bodies, downloads, delegates, cancelling,
 // errors, timeouts, data: and file: URLs, metrics, and WebSockets.
 #import <Foundation/Foundation.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
@@ -41,6 +42,10 @@ static NSString *text(NSData *d) { return [[NSString alloc] initWithData:d encod
 @property NSInteger closeCode;
 @property int redirects, streamsGiven;
 @property NSInputStream *nextStream;
+@property BOOL silent; /* never answers what it is asked */
+@property dispatch_semaphore_t asked;
+@property int64_t sent, expectedToSend;
+@property BOOL sentWrongly;
 @property dispatch_semaphore_t done;
 @end
 @implementation Watcher
@@ -48,23 +53,36 @@ static NSString *text(NSData *d) { return [[NSString alloc] initWithData:d encod
     if ((self = [super init])) {
         _received = [NSMutableData data];
         _done = dispatch_semaphore_create(0);
+        _asked = dispatch_semaphore_create(0);
     }
     return self;
 }
 - (void)URLSession:(NSURLSession *)s dataTask:(NSURLSessionDataTask *)t didReceiveResponse:(NSURLResponse *)r
     completionHandler:(void (^)(NSURLSessionResponseDisposition))h {
     self.response = r;
+    dispatch_semaphore_signal(self.asked);
+    if (self.silent) return;
     h(NSURLSessionResponseAllow);
 }
 - (void)URLSession:(NSURLSession *)s dataTask:(NSURLSessionDataTask *)t didReceiveData:(NSData *)d { [self.received appendData:d]; }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t willPerformHTTPRedirection:(NSHTTPURLResponse *)r
         newRequest:(NSURLRequest *)req completionHandler:(void (^)(NSURLRequest *))h {
     self.redirects++;
+    dispatch_semaphore_signal(self.asked);
+    if (self.silent) return;
     h(self.refuseRedirect ? nil : req);
 }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t needNewBodyStream:(void (^)(NSInputStream *))h {
     self.streamsGiven++;
+    dispatch_semaphore_signal(self.asked);
+    if (self.silent) return;
     h(self.nextStream);
+}
+- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t didSendBodyData:(int64_t)n totalBytesSent:(int64_t)total
+    totalBytesExpectedToSend:(int64_t)expected {
+    if (n <= 0 || self.sent + n != total) self.sentWrongly = YES;
+    self.sent = total;
+    self.expectedToSend = expected;
 }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)m {
     self.sawMetrics = m.transactionMetrics.count > 0 && m.transactionMetrics.lastObject.remotePort != nil;
@@ -199,6 +217,12 @@ int main(void) {
     CHECK(r.error.code == NSURLErrorCannotConnectToHost && !r.data);
     CHECK([r.error.userInfo[NSURLErrorFailingURLStringErrorKey] isEqual:@"http://127.0.0.1:1/"]);
 
+    /* a proxy's answer is not the server's */
+    setenv("https_proxy", base.UTF8String, 1);
+    r = fetch(s, [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://nowhere.invalid/"]]);
+    unsetenv("https_proxy");
+    CHECK(!r.response && [r.error.domain isEqual:NSURLErrorDomain] && r.error.code != NSURLErrorCannotFindHost);
+
     /* a timeout */
     NSMutableURLRequest *slow = [NSMutableURLRequest requestWithURL:U(@"/slow")];
     slow.timeoutInterval = 1;
@@ -263,8 +287,73 @@ int main(void) {
         CHECK(feeder.streamsGiven == 1);
         if (given) CHECK(!feeder.completedError && [text(feeder.received) isEqual:@"chunked:from a stream"]);
         else CHECK(feeder.completedError.code == NSURLErrorRequestBodyStreamExhausted);
+        /* what was sent is told, of a length nobody knows */
+        CHECK(feeder.sent == (given ? 13 : 0) && !feeder.sentWrongly);
+        if (given) CHECK(feeder.expectedToSend == NSURLSessionTransferSizeUnknown);
         [fs finishTasksAndInvalidate];
     }
+    for (int known = 0; known < 2; known++) {
+        Watcher *feeder = [Watcher new];
+        NSURLSession *fs = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]
+                                                         delegate:feeder delegateQueue:nil];
+        NSMutableData *much = [NSMutableData dataWithLength:3000000];
+        NSMutableURLRequest *q = [NSMutableURLRequest requestWithURL:U(@"/how")];
+        q.HTTPMethod = @"POST";
+        q.HTTPBodyStream = [NSInputStream inputStreamWithData:much];
+        if (known) [q setValue:@"3000000" forHTTPHeaderField:@"Content-Length"];
+        NSURLSessionTask *t = [fs dataTaskWithRequest:q];
+        [t resume];
+        [feeder wait];
+        CHECK(!feeder.completedError && feeder.received.length == 3000000 + (known ? 15 : 8));
+        CHECK(feeder.sent == 3000000 && !feeder.sentWrongly && t.countOfBytesSent == 3000000);
+        CHECK(feeder.expectedToSend == (known ? 3000000 : NSURLSessionTransferSizeUnknown));
+        CHECK(t.countOfBytesExpectedToSend == feeder.expectedToSend);
+        [fs finishTasksAndInvalidate];
+    }
+
+    /* a stream that cannot be read fails with its own error, not as cancelled */
+    streamed.HTTPBodyStream = [NSInputStream inputStreamWithFileAtPath:@"/nowhere/at/all"];
+    r = fetch(s, streamed);
+    CHECK([r.error.domain isEqual:NSPOSIXErrorDomain] && r.error.code == 2 && !r.data);
+    streamed.HTTPBodyStream = [NSInputStream inputStreamWithFileAtPath:@"/"];
+    r = fetch(s, streamed);
+    CHECK([r.error.domain isEqual:NSPOSIXErrorDomain] && r.error.code == 21);
+
+    /* uploads from a file, one of them sent again by a redirect */
+    NSString *bodyFile = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"bitten upload of a file with a long name, %d \u00e9\u65e5.bin", getpid()]];
+    NSURL *bodyURL = [NSURL fileURLWithPath:bodyFile];
+    for (int i = 0; i < 3; i++) {
+        NSMutableData *content = [NSMutableData dataWithLength:(NSUInteger[]){5, 0, 2000000}[i]];
+        memset(content.mutableBytes, 'f', content.length);
+        CHECK([content writeToURL:bodyURL atomically:NO]);
+        for (NSString *path in @[@"/how", @"/again"]) {
+            NSMutableURLRequest *q = [NSMutableURLRequest requestWithURL:U(path)];
+            q.HTTPMethod = @"POST";
+            __block NSData *answer = nil;
+            __block NSError *failure = nil;
+            dispatch_semaphore_t up = dispatch_semaphore_create(0);
+            [[s uploadTaskWithRequest:q fromFile:bodyURL completionHandler:^(NSData *d, NSURLResponse *resp, NSError *err) {
+                answer = d;
+                failure = err;
+                dispatch_semaphore_signal(up);
+            }] resume];
+            CHECK(dispatch_semaphore_wait(up, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0);
+            NSMutableData *expected = [[[NSString stringWithFormat:@"length %lu:", (unsigned long)content.length]
+                dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+            [expected appendData:content];
+            CHECK(!failure && [answer isEqual:expected]);
+        }
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:bodyFile error:NULL];
+    __block NSError *noFile = nil;
+    dispatch_semaphore_t noFileDone = dispatch_semaphore_create(0);
+    [[s uploadTaskWithRequest:streamed fromFile:bodyURL completionHandler:^(NSData *d, NSURLResponse *resp, NSError *err) {
+        noFile = err;
+        dispatch_semaphore_signal(noFileDone);
+    }] resume];
+    CHECK(dispatch_semaphore_wait(noFileDone, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0);
+    CHECK(noFile.code == NSURLErrorFileDoesNotExist && [noFile.domain isEqual:NSURLErrorDomain]);
 
     /* delegates: response, data in pieces, metrics, refusing a redirect */
     Watcher *w = [Watcher new];
@@ -319,6 +408,27 @@ int main(void) {
     [during cancel];
     [w wait];
     CHECK(w.completedError.code == NSURLErrorCancelled);
+
+    /* and while the delegate has yet to answer: about a stream, a response
+     * and a redirect */
+    for (int question = 0; question < 3; question++) {
+        Watcher *quiet = [Watcher new];
+        quiet.silent = YES;
+        NSURLSession *qs = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]
+                                                         delegate:quiet delegateQueue:nil];
+        streamed.URL = U(@"/how");
+        streamed.HTTPBodyStream = nil;
+        NSURLSessionTask *t = question == 0   ? [qs uploadTaskWithStreamedRequest:streamed]
+                              : question == 1 ? [qs dataTaskWithURL:U(@"/hello")]
+                                              : [qs dataTaskWithURL:U(@"/redirect")];
+        [t resume];
+        CHECK(dispatch_semaphore_wait(quiet.asked, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0);
+        CHECK(!quiet.completed && t.state == NSURLSessionTaskStateRunning);
+        [t cancel];
+        [quiet wait];
+        CHECK(quiet.completedError.code == NSURLErrorCancelled && t.state == NSURLSessionTaskStateCompleted);
+        [qs finishTasksAndInvalidate];
+    }
 
     /* WebSockets: open, the server's greeting, echo (fragmented text and
      * binary), ping, and a close from the server */

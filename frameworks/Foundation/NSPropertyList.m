@@ -146,7 +146,8 @@ static BOOL close_tag(xml *x, const char *name, size_t len) {
     if (x->end - x->p < (long)len + 3 || strncmp(x->p, "</", 2) || strncmp(x->p + 2, name, len)) return NO;
     x->p += 2 + len;
     while (x->p < x->end && *x->p != '>') x->p++;
-    if (x->p < x->end) x->p++;
+    if (x->p >= x->end) return NO;
+    x->p++;
     return YES;
 }
 
@@ -192,8 +193,8 @@ static id xml_value(xml *x, int depth) {
     size_t len = open_tag(x, &name, &empty);
     if (!len || depth > 512) return nil;
 #define IS(t) (len == sizeof(t) - 1 && !strncmp(name, t, len))
-    if (IS("true")) { if (!empty) close_tag(x, name, len); return @YES; }
-    if (IS("false")) { if (!empty) close_tag(x, name, len); return @NO; }
+    if (IS("true")) return empty || close_tag(x, name, len) ? @YES : nil;
+    if (IS("false")) return empty || close_tag(x, name, len) ? @NO : nil;
     if (IS("array")) {
         NSMutableArray *a = [NSMutableArray array];
         if (empty) return a;
@@ -255,8 +256,8 @@ static id parse_xml(const char *bytes, size_t length) {
     if (len == 5 && !strncmp(name, "plist", 5)) {
         if (empty) return nil;
         id v = xml_value(&x, 0);
-        close_tag(&x, "plist", 5);
-        return v;
+        /* (a document cut off before its end is damaged) */
+        return close_tag(&x, "plist", 5) ? v : nil;
     }
     x.p = bytes; /* a bare value */
     return xml_value(&x, 0);

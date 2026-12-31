@@ -86,8 +86,9 @@ static BOOL data_url(NSURL *url, NSData **body, NSURLResponse **resp) {
     BOOL redirecting, deliveredResponse, toFile, collect, cancelled;
     FILE *file;
     int64_t written, lastReported;
-    dispatch_semaphore_t wait;
     NSInputStream *bodyStream;
+    int64_t streamed;     /* bytes read from it */
+    BOOL streamFailed;
 }
 @end
 @implementation BNTransfer
@@ -132,18 +133,15 @@ static int accept_response(BNTransfer *x, NSURLResponse *resp) {
         id d = [task _bn_delegateFor:@selector(URLSession:dataTask:didReceiveResponse:completionHandler:)];
         if (d) {
             __block NSURLSessionResponseDisposition disposition = NSURLSessionResponseAllow;
-            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
             NSURLSession *s = x->session;
-            [s _bn_onDelegateQueue:^{
+            BOOL goOn = [task _bn_ask:^(dispatch_block_t answered) {
                 [d URLSession:s dataTask:(NSURLSessionDataTask *)task didReceiveResponse:resp
                     completionHandler:^(NSURLSessionResponseDisposition r) {
                         disposition = r;
-                        dispatch_semaphore_signal(sem);
+                        answered();
                     }];
             }];
-            dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-            dispatch_release(sem);
-            if (disposition == NSURLSessionResponseCancel) {
+            if (!goOn || disposition == NSURLSessionResponseCancel) {
                 x->cancelled = YES;
                 return 1;
             }
@@ -152,7 +150,7 @@ static int accept_response(BNTransfer *x, NSURLResponse *resp) {
     return task->_cancelled ? 1 : 0;
 }
 
-static int on_response(void *ctx, long status, const char *headers, size_t len) {
+static int on_response(void *ctx, int version, long status, const char *headers, size_t len) {
     BNTransfer *x = (__bridge BNTransfer *)ctx;
     NSURLSessionTask *task = x->task;
     NSURL *url = task->_currentRequest.URL;
@@ -162,6 +160,7 @@ static int on_response(void *ctx, long status, const char *headers, size_t len) 
         NSDictionary *h = parse_headers(headers, len);
         x->httpResponse = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:h];
         resp = x->httpResponse;
+        if (task->_connectedTo) [x->session _bn_host:task->_connectedTo sharesConnections:version >= 20];
         BOOL redirect = (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) &&
                         BNHeaderValue(h, @"Location");
         if (redirect) {
@@ -228,14 +227,22 @@ static NSString *temporary_path(void) {
 static int64_t on_body(void *ctx, void *bytes, size_t n) {
     BNTransfer *x = (__bridge BNTransfer *)ctx;
     if (x->task->_cancelled) return -1;
-    return [x->bodyStream read:bytes maxLength:n];
+    NSInteger got = [x->bodyStream read:bytes maxLength:n];
+    if (got < 0) x->streamFailed = YES;
+    else x->streamed += got;
+    return got;
 }
 
 static int on_progress(void *ctx, int64_t dt, int64_t dn, int64_t ut, int64_t un) {
     BNTransfer *x = (__bridge BNTransfer *)ctx;
     NSURLSessionTask *task = x->task;
     if (task->_cancelled) return 1;
-    if (ut > 0 && un != task->_sent) {
+    if (ut <= 0 && x->bodyStream) {
+        /* of a length nobody knows: what libcurl counts includes the chunks' own lines */
+        ut = NSURLSessionTransferSizeUnknown;
+        un = MIN(un, x->streamed);
+    }
+    if (ut && un != task->_sent) {
         int64_t delta = un - task->_sent;
         task->_sent = un;
         task->_expectedSend = ut;
@@ -251,6 +258,7 @@ static int on_progress(void *ctx, int64_t dt, int64_t dn, int64_t ut, int64_t un
 }
 
 @interface NSURLSessionTask (BNTransfer)
+- (void)_bn_beginTransfer;
 - (void)_bn_transfer;
 @end
 
@@ -277,6 +285,7 @@ NSString *BNDefaultUserAgent(void) {
     _streamFinish = [finish copy];
     _streamCancel = [cancel copy];
 }
+- (void)_bn_begin { [self _bn_beginTransfer]; }
 - (void)_bn_run { [self _bn_transfer]; }
 @end
 
@@ -290,16 +299,14 @@ NSString *BNDefaultUserAgent(void) {
                                                   : [self _bn_delegateFor:@selector(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:)];
     if (d) {
         __block NSURLRequest *answer = nil;
-        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-        [s _bn_onDelegateQueue:^{
+        BOOL goOn = [self _bn_ask:^(dispatch_block_t answered) {
             [d URLSession:s task:self willPerformHTTPRedirection:response newRequest:next
                 completionHandler:^(NSURLRequest *q) {
                     answer = q;
-                    dispatch_semaphore_signal(sem);
+                    answered();
                 }];
         }];
-        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-        dispatch_release(sem);
+        if (!goOn) return YES; /* the transfer ends there as cancelled */
         chosen = answer;
     }
     if (!chosen) {
@@ -309,7 +316,8 @@ NSString *BNDefaultUserAgent(void) {
     }
     _metrics->_redirects++;
     _currentRequest = [chosen copy];
-    _received = 0;
+    _protocol = BNProtocolClassFor(s, self);
+    _received = _sent = 0;
     if (_collected) [_collected setLength:0];
     return YES;
 }
@@ -372,6 +380,59 @@ NSString *BNDefaultUserAgent(void) {
     *error = failed;
     return redirect;
 }
+/* The host the current request needs a connection to; nil when it needs none
+ * or the program loads it itself. */
+- (NSString *)_bn_host {
+    NSURL *url = _currentRequest.URL;
+    NSString *scheme = url.scheme.lowercaseString;
+    if (_protocol || !url.host.length || !([scheme isEqual:@"http"] || [scheme isEqual:@"https"])) return nil;
+    return [NSString stringWithFormat:@"%@://%@:%@", scheme, url.host.lowercaseString,
+                                      url.port ?: ([scheme isEqual:@"http"] ? @80 : @443)];
+}
+/* Takes a thread only once there is a connection for it. */
+- (void)_bn_beginTransfer {
+    NSURLSession *s = _sessionWhileRunning;
+    double whole = s->_configuration.timeoutIntervalForResource;
+    if (whole > 0 && whole < BNNever) _deadline = [NSDate dateWithTimeIntervalSinceNow:whole];
+    _protocol = BNProtocolClassFor(s, self);
+    NSString *host = [self _bn_host];
+    if (!host) {
+        [self _bn_runOnOwnThread];
+        return;
+    }
+    [s _bn_connect:self to:host ready:^(BOOL connected) {
+        if (connected) {
+            self->_connectedTo = host;
+            [self _bn_runOnOwnThread];
+        } else {
+            /* not on the thread that cancelled it, which may hold locks */
+            dispatch_async(dispatch_get_global_queue(0, 0), ^{
+                [self _bn_finishWithData:nil location:nil
+                                   error:BNURLError(self->_cancelled ? NSURLErrorCancelled : NSURLErrorTimedOut,
+                                                    self->_currentRequest.URL, nil)];
+            });
+        }
+    }];
+}
+/* After a redirect, a connection to the host it leads to. NO when the task
+ * was cancelled or its time ran out before there was one. */
+- (BOOL)_bn_moveConnection {
+    NSString *host = [self _bn_host];
+    if (host == _connectedTo || [host isEqual:_connectedTo]) return YES;
+    NSURLSession *s = _sessionWhileRunning;
+    [self _bn_giveBackConnection];
+    if (!host) return YES;
+    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+    __block BOOL got = NO;
+    [s _bn_connect:self to:host ready:^(BOOL connected) {
+        got = connected;
+        dispatch_semaphore_signal(answered);
+    }];
+    dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER); /* always answered: see _bn_stopWaiting: */
+    dispatch_release(answered);
+    if (got) _connectedTo = host;
+    return got;
+}
 /* The transfer, hop by hop. */
 - (void)_bn_transfer {
     NSURLSession *s = _sessionWhileRunning;
@@ -398,8 +459,11 @@ NSString *BNDefaultUserAgent(void) {
             error = BNURLError(url ? NSURLErrorUnsupportedURL : NSURLErrorBadURL, url, nil);
             break;
         }
-        Class protocol = BNProtocolClassFor(s, self);
-        if (protocol) {
+        if (![self _bn_moveConnection]) {
+            error = BNURLError(_cancelled ? NSURLErrorCancelled : NSURLErrorTimedOut, url, nil);
+            break;
+        }
+        if (_protocol) {
             BNTransfer *x = [BNTransfer new];
             x->task = self;
             x->session = s;
@@ -414,7 +478,7 @@ NSString *BNDefaultUserAgent(void) {
                     break;
                 }
             }
-            NSURLRequest *next = [self _bn_loadWith:protocol transfer:x error:&error];
+            NSURLRequest *next = [self _bn_loadWith:_protocol transfer:x error:&error];
             if (x->file) fclose(x->file);
             if (!next || ![self _bn_redirect:x->httpResponse to:next]) break;
             continue;
@@ -441,7 +505,7 @@ NSString *BNDefaultUserAgent(void) {
             const char *noHeaders = "";
             x->redirecting = NO;
             /* deliver as a transfer would */
-            on_response((__bridge void *)x, 0, noHeaders, 0);
+            on_response((__bridge void *)x, 0, 0, noHeaders, 0);
             if (!x->cancelled && !_cancelled) on_data((__bridge void *)x, inline_body.bytes, inline_body.length);
             if (x->file) fclose(x->file);
             if (x->cancelled || _cancelled) error = BNURLError(NSURLErrorCancelled, url, nil);
@@ -463,14 +527,16 @@ NSString *BNDefaultUserAgent(void) {
             id d = [self _bn_delegateFor:@selector(URLSession:task:needNewBodyStream:)];
             if (d) {
                 __block NSInputStream *given = nil;
-                dispatch_semaphore_t answered = dispatch_semaphore_create(0);
-                [s _bn_onDelegateQueue:^{
+                BOOL goOn = [self _bn_ask:^(dispatch_block_t answered) {
                     [d URLSession:s task:self needNewBodyStream:^(NSInputStream *next) {
                         given = next;
-                        dispatch_semaphore_signal(answered);
+                        answered();
                     }];
                 }];
-                dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
+                if (!goOn) {
+                    error = BNURLError(NSURLErrorCancelled, url, nil);
+                    break;
+                }
                 stream = given;
             }
             if (!stream) {
@@ -494,28 +560,30 @@ NSString *BNDefaultUserAgent(void) {
             NSDictionary *c = [NSHTTPCookie requestHeaderFieldsWithCookies:[cfg.HTTPCookieStorage cookiesForURL:url]];
             [h addEntriesFromDictionary:c];
         }
-        NSMutableArray *lines = [NSMutableArray array];
+        /* the request below points into these */
+        __attribute__((objc_precise_lifetime)) NSMutableArray *lines = [NSMutableArray array];
+        __attribute__((objc_precise_lifetime)) NSString *address = url.absoluteString, *uploadPath = _uploadFile.path;
         for (NSString *k in h) [lines addObject:[NSString stringWithFormat:@"%@: %@", k, h[k]]];
         const char **hv = malloc(sizeof(char *) * (lines.count + 1));
         for (NSUInteger i = 0; i < lines.count; i++) hv[i] = [lines[i] UTF8String];
 
         bn_http_request r = {0};
         r.method = req.HTTPMethod.UTF8String;
-        r.url = url.absoluteString.UTF8String;
+        r.url = address.UTF8String;
         r.headers = hv;
         r.nheaders = (int)lines.count;
         r.body = body.bytes;
         r.body_len = body.length;
-        r.body_file = _uploadFile.path.fileSystemRepresentation;
+        r.body_file = uploadPath.fileSystemRepresentation;
         r.body_stream = stream != nil;
         r.body_stream_len = streamLength;
         r.timeout = req.timeoutInterval > 0 ? MIN(req.timeoutInterval, cfg.timeoutIntervalForRequest) : cfg.timeoutIntervalForRequest;
-        r.resource_timeout = cfg.timeoutIntervalForResource;
+        r.resource_timeout = _deadline ? MAX(_deadline.timeIntervalSinceNow, 0.001) : 0;
         r.decode = 1;
         r.tls_min = cfg.TLSMinimumSupportedProtocolVersion;
         r.tls_max = cfg.TLSMaximumSupportedProtocolVersion;
         if (body.length || _uploadFile) {
-            _expectedSend = _uploadFile ? [[[NSFileManager defaultManager] attributesOfItemAtPath:_uploadFile.path error:NULL][NSFileSize] longLongValue]
+            _expectedSend = _uploadFile ? [[[NSFileManager defaultManager] attributesOfItemAtPath:uploadPath error:NULL][NSFileSize] longLongValue]
                                         : (int64_t)body.length;
         }
 
@@ -554,6 +622,10 @@ NSString *BNDefaultUserAgent(void) {
         }
         if (x->cancelled || _cancelled || res.cancelled) {
             error = BNURLError(NSURLErrorCancelled, url, nil);
+            break;
+        }
+        if (x->streamFailed) {
+            error = stream.streamError ?: BNURLError(NSURLErrorUnknown, url, @"the body stream could not be read");
             break;
         }
         if (res.error) {
@@ -600,6 +672,7 @@ NSString *BNDefaultUserAgent(void) {
 @end
 
 @implementation NSURLSessionDownloadTask
+- (void)_bn_begin { [self _bn_beginTransfer]; }
 - (void)_bn_run { [self _bn_transfer]; }
 - (void)cancelByProducingResumeData:(void (^)(NSData *))completionHandler {
     [self cancel];
