@@ -837,7 +837,7 @@ static int pop_conformance_list(struct parser *P) {
 static int conformance(struct parser *P) {
     int h = next(P);
     switch (h) {
-    case 'P': case 'r': /* protocol-conformance-ref in the type's module / resilient */
+    case 'P': case 'p': case 'r': /* protocol-conformance-ref in the type's module / the protocol's / resilient */
         if (!pop(P)) return fail(P, "bad conformance reference");
         push(P, mk(P, NK_CONFREF));
         return 0;
