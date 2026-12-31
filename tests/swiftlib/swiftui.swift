@@ -259,6 +259,13 @@ struct Forwarding: PrimitiveButtonStyle {
   }
 }
 
+struct Standard: PrimitiveButtonStyle {
+  let plain: Bool
+  func makeBody(configuration: Configuration) -> some View {
+    if plain { PlainButtonStyle().makeBody(configuration: configuration) } else { DefaultButtonStyle().makeBody(configuration: configuration) }
+  }
+}
+
 @_silgen_name("swl_swiftui_styles") public func styles() -> Int {
   return MainActor.assumeIsolated {
     var bad = 0
@@ -284,6 +291,19 @@ struct Forwarding: PrimitiveButtonStyle {
     host2.mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: mid, modifierFlags: [], timestamp: 0,
                                            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!)
     if taps.n != 11 { bad |= 8 }
+    // Handed to a style of SwiftUI's own, which draws it and taps it.
+    for plain in [true, false] {
+      let button = Button(action: { taps.n += 100 }) { Color(.sRGB, red: 0, green: 0, blue: 1).frame(width: 10, height: 10) }
+      let own = NSHostingView(rootView: plain ? AnyView(button.buttonStyle(.plain)) : AnyView(button.buttonStyle(.automatic)))
+      let handed = NSHostingView(rootView: AnyView(button.buttonStyle(Standard(plain: plain))))
+      if own.fittingSize != handed.fittingSize { bad |= 16 }
+      _ = render(handed.rootView, 40, 40, host: handed)
+      handed.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: mid, modifierFlags: [], timestamp: 0,
+                                                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+      handed.mouseUp(with: NSEvent.mouseEvent(with: .leftMouseUp, location: mid, modifierFlags: [], timestamp: 0,
+                                              windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!)
+    }
+    if taps.n != 211 { bad |= 32 }
     return bad
   }
 }

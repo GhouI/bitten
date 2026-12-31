@@ -190,6 +190,7 @@ extern void bn_popovers_give_back_key(NSWindow *window); /* AppKitPopover.m */
     [self _bn_ringChanged];
 }
 - (void)performClose:(id)sender {
+    if (self.attachedSheet) return;
     id<NSWindowDelegate> d = self.delegate;
     if ([d respondsToSelector:@selector(windowShouldClose:)] && ![d windowShouldClose:self]) return;
     [self close];
@@ -211,6 +212,21 @@ void bn_tooltip_hide(void);
 void bn_tooltip_moved(NSWindow *window, NSView *hit, NSPoint inWindow);
 - (void)sendEvent:(NSEvent *)event {
     if (bn_dragging_route(self, event)) return;
+    NSWindow *sheet = self.attachedSheet;
+    if (sheet) { /* the end of a press begun before it came, and movement, still arrive */
+        switch (event.type) {
+        case NSEventTypeLeftMouseDown:
+        case NSEventTypeRightMouseDown:
+        case NSEventTypeOtherMouseDown:
+            [sheet makeKeyAndOrderFront:nil];
+            return;
+        case NSEventTypeScrollWheel: return;
+        case NSEventTypeKeyDown:
+            [sheet sendEvent:event];
+            return;
+        default: break;
+        }
+    }
     /* A click, key or scroll puts a tool tip away; movement may show one. */
     if (event.type == NSEventTypeMouseMoved)
         bn_tooltip_moved(self, [self _bn_hitView:event.locationInWindow], event.locationInWindow);
@@ -391,8 +407,10 @@ static id window_target(NSWindow *window, SEL action) {
     if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown) bn_popovers_mouse_down(event.window);
     /* Command-key shortcuts go to the key window's views first (a
      * shortcut recorder, a button's key equivalent), then the main menu. */
+    NSWindow *keyed = event.window ?: self.keyWindow;
+    while (keyed.attachedSheet) keyed = keyed.attachedSheet;
     if (event.type == NSEventTypeKeyDown && (event.modifierFlags & NSEventModifierFlagCommand) &&
-        [(event.window ?: self.keyWindow) performKeyEquivalent:event]) {
+        [keyed performKeyEquivalent:event]) {
         if (debug) fprintf(stderr, "bitten: key '%s' flags %#lx taken by a view\n", event.charactersIgnoringModifiers.UTF8String ?: "",
                            (unsigned long)event.modifierFlags);
         return;

@@ -386,29 +386,30 @@ public struct ButtonStyleConfiguration {
   public let isPressed: Bool
 }
 
+// A program's own style can hand its button to one of these.
 public struct BorderedButtonStyle: PrimitiveButtonStyle {
   public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return configuration.label }
+  public func makeBody(configuration: Configuration) -> some View { return Button(configuration).buttonStyle(.bordered) }
 }
 public struct BorderedProminentButtonStyle: PrimitiveButtonStyle {
   public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return configuration.label }
+  public func makeBody(configuration: Configuration) -> some View { return Button(configuration).buttonStyle(.borderedProminent) }
 }
 public struct BorderlessButtonStyle: PrimitiveButtonStyle {
   public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return configuration.label }
+  public func makeBody(configuration: Configuration) -> some View { return Button(configuration).buttonStyle(.borderless) }
 }
 public struct PlainButtonStyle: PrimitiveButtonStyle {
   public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return configuration.label }
+  public func makeBody(configuration: Configuration) -> some View { return Button(configuration).buttonStyle(.plain) }
 }
 public struct LinkButtonStyle: PrimitiveButtonStyle {
   public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return configuration.label }
+  public func makeBody(configuration: Configuration) -> some View { return Button(configuration).buttonStyle(.link) }
 }
 public struct DefaultButtonStyle: PrimitiveButtonStyle {
   public init() {}
-  public func makeBody(configuration: Configuration) -> some View { return configuration.label }
+  public func makeBody(configuration: Configuration) -> some View { return Button(configuration).buttonStyle(.automatic) }
 }
 
 extension PrimitiveButtonStyle where Self == BorderedButtonStyle { public static var bordered: BorderedButtonStyle { return .init() } }
