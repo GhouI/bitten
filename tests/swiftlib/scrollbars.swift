@@ -66,13 +66,13 @@ func row(_ i: Int) -> UInt32 { return UInt32(i) << 16 | 0xff00 }
   func drag(_ s: NSScroller, _ from: NSPoint, _ to: NSPoint) {
     NSApp.post(event(.leftMouseDragged, s, to.x, to.y), atStart: false)
     NSApp.post(event(.leftMouseUp, s, to.x, to.y), atStart: false)
-    window.send(event(.leftMouseDown, s, from.x, from.y))
+    window.sendEvent(event(.leftMouseDown, s, from.x, from.y))
     window.display()
   }
   func key(_ code: UInt16, _ character: Int) {
     let c = String(UnicodeScalar(UInt32(character))!)
     window.makeFirstResponder(host)
-    window.send(NSEvent.keyEvent(with: .keyDown, location: NSPoint(), modifierFlags: [], timestamp: 0,
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: NSPoint(), modifierFlags: [], timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, characters: c,
                                       charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!)
     window.display()

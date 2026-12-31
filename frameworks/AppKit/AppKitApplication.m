@@ -502,12 +502,17 @@ static NSMutableArray *modal_stack;
     if ([_delegate respondsToSelector:@selector(applicationWillFinishLaunching:)])
         [_delegate applicationWillFinishLaunching:n];
     [self _post:NSApplicationWillFinishLaunchingNotification];
-    NSArray<NSURL *> *documents = [self _bn_launchDocuments];
+    NSArray<NSURL *> *documents = [self _bn_launchDocuments], *sent = bn_launch_urls();
+    /* An application finishes launching while it handles the event that
+     * launched it, which tells it why it was. */
+    [[NSAppleEventManager sharedAppleEventManager] _bn_handling:bn_launch_event([documents arrayByAddingObjectsFromArray:sent])
+                                                            run:^{ [self _bn_finishLaunching:documents sent:sent]; }];
+}
+- (void)_bn_finishLaunching:(NSArray<NSURL *> *)documents sent:(NSArray<NSURL *> *)sent {
     [self _bn_openURLs:documents];
-    NSArray<NSURL *> *sent = bn_launch_urls();
     bn_receive_urls(sent);
     BOOL restored = [self _bn_restoreWindows];
-    n = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:self userInfo:nil];
+    NSNotification *n = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:self userInfo:nil];
     if ([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)])
         [_delegate applicationDidFinishLaunching:n];
     [self _post:NSApplicationDidFinishLaunchingNotification];

@@ -32,6 +32,7 @@ DX_FN(CGSessionCopyCurrentDictionary);
 static uint32_t d_CGSMainConnectionID(void) { return 1; }
 DX_FN(CGSMainConnectionID);
 DX_EXPORT("__CGSDefaultConnection", d_CGSMainConnectionID);
+DX_EXPORT("_CGSDefaultConnectionForThread", d_CGSMainConnectionID);
 /* One of this program's windows, through AppKit; there are no others. */
 static int32_t d_CGSSetWindowAlpha(uint32_t cid, uint32_t wid, float alpha) {
     void *(*class_named)(const char *) = dx_registry_lookup("_objc_getClass");

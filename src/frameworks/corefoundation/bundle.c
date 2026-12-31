@@ -367,6 +367,11 @@ static const void *d_CFBundleGetInfoDictionary(const void *bundle) {
 }
 DX_FN(CFBundleGetInfoDictionary);
 
+/* Not in Apple's headers, but in its published CoreFoundation: programs that watch
+ * other programs change on disk call it. */
+static void d__CFBundleFlushBundleCaches(const void *bundle) { send0((id)bundle, "_bn_flushCaches"); }
+DX_FN(_CFBundleFlushBundleCaches);
+
 static const void *d_CFBundleGetValueForInfoDictionaryKey(const void *bundle, const struct cf_string *key) {
     if (!bundle || !key || !have_msg()) return NULL;
     return MSGF(id, id, dx_sel, id)((id)bundle, dx_sel_register("objectForInfoDictionaryKey:"), (id)key);

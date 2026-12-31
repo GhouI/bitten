@@ -274,6 +274,13 @@ static BOOL is_ascii_digits(NSString *s) {
         return _info;
     }
 }
+/* What was read of the Info.plist and the strings files is read again when next asked for. */
+- (void)_bn_flushCaches {
+    @synchronized(self) {
+        _info = nil;
+        [_tables removeAllObjects];
+    }
+}
 - (NSDictionary<NSString *, id> *)localizedInfoDictionary {
     NSMutableDictionary *d = [self.infoDictionary mutableCopy];
     NSDictionary *loc = [self _table:@"InfoPlist"];

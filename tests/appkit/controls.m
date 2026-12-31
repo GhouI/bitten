@@ -39,6 +39,10 @@ static void linear_slider(NSWindow *window) {
             s.numberOfTickMarks = 0;
             NSSize fit = [s frameForAlignmentRect:(NSRect){NSZeroPoint, s.intrinsicContentSize}].size;
             CHECK((vertical ? fit.width : fit.height) == sizes[i].height);
+            NSSize fitting = s.fittingSize;
+            CHECK((vertical ? fitting.width : fitting.height) == sizes[i].height);
+            [s sizeToFit];
+            CHECK((vertical ? s.frame.size.width : s.frame.size.height) == sizes[i].height);
             CHECK(cell.knobThickness == sizes[i].height - 1);
             s.frame = vertical ? NSMakeRect(30, 2, fit.width, 54) : NSMakeRect(10, 11, 54, fit.height);
             CHECK(NSIsEmptyRect([s rectOfTickMarkAtIndex:0]));

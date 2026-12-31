@@ -110,6 +110,23 @@ NSError *BNDamaged(void) {
     });
 }
 - (void)cancelLoading {}
+- (NSArray *)availableMediaCharacteristicsWithMediaSelectionOptions { return @[]; } /* no choice between tracks */
+- (void)_bn_loadTracks:(void (^)(NSError *))handler {
+    [self loadValuesAsynchronouslyForKeys:@[ @"tracks" ] completionHandler:^{
+        NSError *error = nil;
+        [self statusOfValueForKey:@"tracks" error:&error];
+        handler(error);
+    }];
+}
+- (void)loadTrackWithTrackID:(int32_t)trackID completionHandler:(void (^)(AVAssetTrack *, NSError *))handler {
+    [self _bn_loadTracks:^(NSError *error) { handler(error ? nil : [self trackWithTrackID:trackID], error); }];
+}
+- (void)loadTracksWithMediaType:(AVMediaType)type completionHandler:(void (^)(NSArray *, NSError *))handler {
+    [self _bn_loadTracks:^(NSError *error) { handler(error ? nil : [self tracksWithMediaType:type], error); }];
+}
+- (void)loadTracksWithMediaCharacteristic:(NSString *)characteristic completionHandler:(void (^)(NSArray *, NSError *))handler {
+    [self _bn_loadTracks:^(NSError *error) { handler(error ? nil : [self tracksWithMediaCharacteristic:characteristic], error); }];
+}
 @end
 
 @implementation AVURLAsset {

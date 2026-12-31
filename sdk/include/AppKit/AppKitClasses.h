@@ -158,6 +158,19 @@ APPKIT_EXTERN NSAttributedStringKey const NSParagraphStyleAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSForegroundColorAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSFontAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSUnderlineStyleAttributeName;
+/* A line's weight, its pattern and whether spaces have it, together. */
+typedef NS_OPTIONS(NSInteger, NSUnderlineStyle) {
+    NSUnderlineStyleNone = 0x00,
+    NSUnderlineStyleSingle = 0x01,
+    NSUnderlineStyleThick = 0x02,
+    NSUnderlineStyleDouble = 0x09,
+    NSUnderlineStylePatternSolid = 0x0000,
+    NSUnderlineStylePatternDot = 0x0100,
+    NSUnderlineStylePatternDash = 0x0200,
+    NSUnderlineStylePatternDashDot = 0x0300,
+    NSUnderlineStylePatternDashDotDot = 0x0400,
+    NSUnderlineStyleByWord = 0x8000,
+};
 APPKIT_EXTERN NSAttributedStringKey const NSBaselineOffsetAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSBackgroundColorAttributeName;
 APPKIT_EXTERN NSAttributedStringKey const NSShadowAttributeName;

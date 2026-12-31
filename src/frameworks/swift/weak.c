@@ -48,11 +48,14 @@ void sw_weak_object_deiniting(sw_heap_object *o) {
     pthread_mutex_unlock(&weak_lock);
 }
 
-typedef struct sw_weak_ref {
-    struct weak_record *record;
-} sw_weak_ref;
+/* A slot's record, marked by its lowest bit. swift_unknownObjectWeak...
+ * reads the same slots (objc.c): code that knows the class may set a
+ * reference that code generic over it loads, and the mark tells this from
+ * a reference to an Objective-C object. */
+static struct weak_record *record_of(const sw_weak_ref *ref) { return (struct weak_record *)(ref->bits & ~SW_WEAK_NATIVE); }
+static void set_record(sw_weak_ref *ref, struct weak_record *r) { ref->bits = r ? (uintptr_t)r | SW_WEAK_NATIVE : 0; }
 
-static sw_weak_ref *d_swift_weakInit(sw_weak_ref *ref, sw_heap_object *o) {
+sw_weak_ref *d_swift_weakInit(sw_weak_ref *ref, sw_heap_object *o) {
     struct weak_record *r = NULL;
     if (valid(o) && !rc_immortal(rc_load(o))) {
         pthread_mutex_lock(&weak_lock);
@@ -66,14 +69,14 @@ static sw_weak_ref *d_swift_weakInit(sw_weak_ref *ref, sw_heap_object *o) {
         r->object = o;
         r->refs = 1;
     }
-    ref->record = r;
+    set_record(ref, r);
     return ref;
 }
 DX_FN(swift_weakInit);
 
-static void d_swift_weakDestroy(sw_weak_ref *ref) {
-    struct weak_record *r = ref->record;
-    ref->record = NULL;
+void d_swift_weakDestroy(sw_weak_ref *ref) {
+    struct weak_record *r = record_of(ref);
+    ref->bits = 0;
     if (!r) return;
     pthread_mutex_lock(&weak_lock);
     weak_record_drop(r);
@@ -85,13 +88,13 @@ static sw_weak_ref *d_swift_weakAssign(sw_weak_ref *ref, sw_heap_object *o) {
     sw_weak_ref fresh;
     d_swift_weakInit(&fresh, o);
     d_swift_weakDestroy(ref);
-    ref->record = fresh.record;
+    ref->bits = fresh.bits;
     return ref;
 }
 DX_FN(swift_weakAssign);
 
-static sw_heap_object *d_swift_weakLoadStrong(sw_weak_ref *ref) {
-    struct weak_record *r = ref->record;
+sw_heap_object *d_swift_weakLoadStrong(sw_weak_ref *ref) {
+    struct weak_record *r = record_of(ref);
     if (!r) return NULL;
     pthread_mutex_lock(&weak_lock);
     sw_heap_object *o = r->object;
@@ -108,21 +111,21 @@ static sw_heap_object *d_swift_weakTakeStrong(sw_weak_ref *ref) {
 }
 DX_FN(swift_weakTakeStrong);
 
-static sw_weak_ref *d_swift_weakCopyInit(sw_weak_ref *dst, sw_weak_ref *src) {
-    struct weak_record *r = src->record;
+sw_weak_ref *d_swift_weakCopyInit(sw_weak_ref *dst, sw_weak_ref *src) {
+    struct weak_record *r = record_of(src);
     if (r) {
         pthread_mutex_lock(&weak_lock);
         if (r->object) r->refs++;
         else r = NULL; /* already nil: no need to share the record */
         pthread_mutex_unlock(&weak_lock);
     }
-    dst->record = r;
+    set_record(dst, r);
     return dst;
 }
 DX_FN(swift_weakCopyInit);
 
 static sw_weak_ref *d_swift_weakTakeInit(sw_weak_ref *dst, sw_weak_ref *src) {
-    dst->record = src->record;
+    dst->bits = src->bits;
     return dst;
 }
 DX_FN(swift_weakTakeInit);
@@ -132,7 +135,7 @@ static sw_weak_ref *d_swift_weakCopyAssign(sw_weak_ref *dst, sw_weak_ref *src) {
     sw_weak_ref fresh;
     d_swift_weakCopyInit(&fresh, src);
     d_swift_weakDestroy(dst);
-    dst->record = fresh.record;
+    dst->bits = fresh.bits;
     return dst;
 }
 DX_FN(swift_weakCopyAssign);
@@ -140,7 +143,7 @@ DX_FN(swift_weakCopyAssign);
 static sw_weak_ref *d_swift_weakTakeAssign(sw_weak_ref *dst, sw_weak_ref *src) {
     if (dst == src) return dst;
     d_swift_weakDestroy(dst);
-    dst->record = src->record;
+    dst->bits = src->bits;
     return dst;
 }
 DX_FN(swift_weakTakeAssign);

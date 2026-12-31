@@ -151,6 +151,22 @@ class MenuBar(unittest.TestCase):
         self.expect("open Edit")
         self.expect("choice App 1 Probe")
 
+    def test_status_action(self):
+        self.x("key", "c")
+        self.expect("frame 12 20 600 295 25")
+        self.x("mousemove", 572, 30, "click", 1)
+        self.expect("clicked 1")
+        self.expect("open Status")
+        self.x("key", "Down", "Return")
+        self.expect("event 10")
+        self.expect("choice Status 5 Probe")
+        self.x("mousemove", 572, 30, "click", 1)
+        self.expect("clicked 1")
+        self.expect("open Status")
+        self.x("mousemove", 565, 61, "click", 1)
+        self.expect("event 2")
+        self.expect("choice Status 5 Probe")
+
     def test_live_update(self):
         self.x("key", "m")
         self.expect("frame 12 20 600 295 25")

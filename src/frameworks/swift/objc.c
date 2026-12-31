@@ -249,56 +249,66 @@ DX_EXPORT("_swift_nonatomic_bridgeObjectRelease_n", d_swift_bridgeObjectRelease_
 
 /* ---- unknown-object weak references --------------------------------------------------
  * Weak references to class-constrained existentials (AnyObject, @objc
- * protocols) may point to either kind of object. Their storage is not
- * bitwise-takable, so the Objective-C __weak machinery, which registers the
- * slot's address, serves both: a Swift object answers its
- * -allowsWeakReference / -retainWeakReference messages from its Swift counts,
- * and swift_deallocClassInstance clears the slots. */
+ * protocols) may point to either kind of object. A Swift object's is the
+ * same as swift_weak... makes (weak.c), since a program may set a reference
+ * where it knows the class and load it where it does not. An Objective-C
+ * object's is a __weak slot, registered by its address. */
 typedef void *slot_t;
 
-static slot_t *d_swift_unknownObjectWeakInit(slot_t *ref, void *obj) {
-    dx_objc_init_weak(ref, tagged_or_null(obj) ? NULL : obj);
+static int weak_native(const sw_weak_ref *ref) { return (ref->bits & SW_WEAK_NATIVE) != 0; }
+
+static sw_weak_ref *d_swift_unknownObjectWeakInit(sw_weak_ref *ref, void *obj) {
+    if (sw_is_native(obj)) return d_swift_weakInit(ref, obj);
+    dx_objc_init_weak((slot_t *)ref, tagged_or_null(obj) ? NULL : obj);
     return ref;
 }
 DX_FN(swift_unknownObjectWeakInit);
-static slot_t *d_swift_unknownObjectWeakAssign(slot_t *ref, void *obj) {
-    dx_objc_store_weak(ref, tagged_or_null(obj) ? NULL : obj);
-    return ref;
+static void d_swift_unknownObjectWeakDestroy(sw_weak_ref *ref) {
+    if (weak_native(ref)) d_swift_weakDestroy(ref);
+    else dx_objc_destroy_weak((slot_t *)ref);
+}
+DX_FN(swift_unknownObjectWeakDestroy);
+static void *d_swift_unknownObjectWeakLoadStrong(sw_weak_ref *ref) {
+    return weak_native(ref) ? (void *)d_swift_weakLoadStrong(ref) : dx_objc_load_weak_retained((slot_t *)ref);
+}
+DX_FN(swift_unknownObjectWeakLoadStrong);
+static sw_weak_ref *d_swift_unknownObjectWeakAssign(sw_weak_ref *ref, void *obj) {
+    if (!weak_native(ref) && !sw_is_native(obj)) {
+        dx_objc_store_weak((slot_t *)ref, tagged_or_null(obj) ? NULL : obj);
+        return ref;
+    }
+    d_swift_unknownObjectWeakDestroy(ref);
+    return d_swift_unknownObjectWeakInit(ref, obj);
 }
 DX_FN(swift_unknownObjectWeakAssign);
-static void *d_swift_unknownObjectWeakLoadStrong(slot_t *ref) { return dx_objc_load_weak_retained(ref); }
-DX_FN(swift_unknownObjectWeakLoadStrong);
-static void *d_swift_unknownObjectWeakTakeStrong(slot_t *ref) {
-    void *obj = dx_objc_load_weak_retained(ref);
-    dx_objc_destroy_weak(ref);
+static void *d_swift_unknownObjectWeakTakeStrong(sw_weak_ref *ref) {
+    void *obj = d_swift_unknownObjectWeakLoadStrong(ref);
+    d_swift_unknownObjectWeakDestroy(ref);
     return obj;
 }
 DX_FN(swift_unknownObjectWeakTakeStrong);
-static void d_swift_unknownObjectWeakDestroy(slot_t *ref) { dx_objc_destroy_weak(ref); }
-DX_FN(swift_unknownObjectWeakDestroy);
-static slot_t *d_swift_unknownObjectWeakCopyInit(slot_t *dst, slot_t *src) {
-    dx_objc_copy_weak(dst, src);
+static sw_weak_ref *d_swift_unknownObjectWeakCopyInit(sw_weak_ref *dst, sw_weak_ref *src) {
+    if (weak_native(src)) return d_swift_weakCopyInit(dst, src);
+    dx_objc_copy_weak((slot_t *)dst, (slot_t *)src);
     return dst;
 }
 DX_FN(swift_unknownObjectWeakCopyInit);
-static slot_t *d_swift_unknownObjectWeakTakeInit(slot_t *dst, slot_t *src) {
-    dx_objc_move_weak(dst, src);
+static sw_weak_ref *d_swift_unknownObjectWeakTakeInit(sw_weak_ref *dst, sw_weak_ref *src) {
+    if (weak_native(src)) dst->bits = src->bits;
+    else dx_objc_move_weak((slot_t *)dst, (slot_t *)src);
     return dst;
 }
 DX_FN(swift_unknownObjectWeakTakeInit);
-static slot_t *d_swift_unknownObjectWeakCopyAssign(slot_t *dst, slot_t *src) {
+static sw_weak_ref *d_swift_unknownObjectWeakCopyAssign(sw_weak_ref *dst, sw_weak_ref *src) {
     if (dst == src) return dst;
-    void *obj = dx_objc_load_weak_retained(src);
-    dx_objc_store_weak(dst, obj);
-    sw_unknown_release(obj);
-    return dst;
+    d_swift_unknownObjectWeakDestroy(dst);
+    return d_swift_unknownObjectWeakCopyInit(dst, src);
 }
 DX_FN(swift_unknownObjectWeakCopyAssign);
-static slot_t *d_swift_unknownObjectWeakTakeAssign(slot_t *dst, slot_t *src) {
+static sw_weak_ref *d_swift_unknownObjectWeakTakeAssign(sw_weak_ref *dst, sw_weak_ref *src) {
     if (dst == src) return dst;
-    dx_objc_destroy_weak(dst);
-    dx_objc_move_weak(dst, src);
-    return dst;
+    d_swift_unknownObjectWeakDestroy(dst);
+    return d_swift_unknownObjectWeakTakeInit(dst, src);
 }
 DX_FN(swift_unknownObjectWeakTakeAssign);
 

@@ -61,6 +61,10 @@ static NSArray<NSURL *> *urls_in(NSAppleEventDescriptor *event, BOOL files) {
     }
     return out;
 }
+/* Who gets the URLs a delegate does not take: SwiftUI, for its scenes. */
+static void (^url_receiver)(NSArray<NSURL *> *);
+void bn_set_url_receiver(void (^receiver)(NSArray<NSURL *> *)) { url_receiver = [receiver copy]; }
+
 - (void)_bn_openURLs:(NSArray<NSURL *> *)urls {
     if (!urls.count) return;
     id d = self.delegate;
@@ -71,9 +75,16 @@ static NSArray<NSURL *> *urls_in(NSAppleEventDescriptor *event, BOOL files) {
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *u in urls)
         if (u.isFileURL) [paths addObject:u.path];
+    BOOL files = YES;
     if (paths.count && [d respondsToSelector:@selector(application:openFiles:)]) [d application:self openFiles:paths];
     else if (paths.count && [d respondsToSelector:@selector(application:openFile:)])
         for (NSString *p in paths) [d application:self openFile:p];
+    else files = NO;
+    if (!url_receiver) return;
+    NSMutableArray<NSURL *> *rest = [NSMutableArray array];
+    for (NSURL *u in urls)
+        if (!files || !u.isFileURL) [rest addObject:u];
+    if (rest.count) url_receiver(rest);
 }
 - (void)_bn_handleOpenDocuments:(NSAppleEventDescriptor *)event withReply:(NSAppleEventDescriptor *)reply {
     [self _bn_openURLs:urls_in(event, YES)];

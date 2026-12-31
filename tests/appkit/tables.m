@@ -8,10 +8,6 @@
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
-@interface NSSortDescriptor : NSObject
-+ (instancetype)sortDescriptorWithKey:(NSString *)key ascending:(BOOL)up;
-@property (readonly) BOOL ascending;
-@end
 @interface NSView (Drawn)
 - (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r;
 - (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)rep;

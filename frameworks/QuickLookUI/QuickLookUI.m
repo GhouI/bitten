@@ -35,10 +35,113 @@ static NSView *picture_view(NSRect frame, NSImage *image) {
     return view;
 }
 
-@implementation QLPreviewPanel {
+static NSString *title_of(id<QLPreviewItem> item) {
+    NSString *title = [item respondsToSelector:@selector(previewItemTitle)] ? item.previewItemTitle : nil;
+    return title ?: item.previewItemURL.lastPathComponent;
+}
+
+/* One item being made into a view, away from the main thread. */
+@interface BNPreview : NSObject
+- (void)show:(id<QLPreviewItem>)item then:(void (^)(BNQLRequest *made, NSImage *image))then; /* made is nil for what cannot be shown */
+- (void)cancel;
+@end
+@implementation BNPreview {
     BNQLRequest *_work;
 }
+- (void)cancel {
+    [_work cancel];
+    _work = nil;
+}
+- (void)show:(id<QLPreviewItem>)item then:(void (^)(BNQLRequest *, NSImage *))then {
+    [self cancel];
+    NSURL *url = item.previewItemURL;
+    BNQLRequest *work = url.isFileURL ? [[BNQLRequest alloc] initForPreview:YES ofURL:url size:CGSizeMake(1e4, 1e4) scale:1 icon:NO] : nil;
+    if (!work.type) {
+        then(nil, nil);
+        return;
+    }
+    _work = work;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        BOOL made = [work run];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_work != work) return;
+            NSImage *image = nil;
+            CGImageRef picture = made && !work.text ? [work copyPicture] : NULL;
+            if (picture) image = [[NSImage alloc] initWithCGImage:picture size:NSZeroSize];
+            CGImageRelease(picture);
+            then(made ? work : nil, image);
+        });
+    });
+}
+@end
+static NSView *view_of(NSRect frame, BNQLRequest *made, NSImage *image) {
+    return image ? picture_view(frame, image)
+         : made.text ? text_view(frame, made.text)
+         : BNQLDistance(made.dataType, @"public.html") != NSNotFound ? web_view(frame, made)
+         : [[NSView alloc] initWithFrame:frame];
+}
+
+@implementation QLPreviewView {
+    BNPreview *_preview;
+    BOOL _closed;
+}
+@synthesize previewItem = _previewItem;
+- (instancetype)initWithFrame:(NSRect)frame style:(QLPreviewViewStyle)style {
+    if ((self = [super initWithFrame:frame])) {
+        _preview = [BNPreview new];
+        _shouldCloseWithWindow = YES;
+    }
+    return self;
+}
+- (instancetype)initWithFrame:(NSRect)frame { return [self initWithFrame:frame style:QLPreviewViewStyleNormal]; }
+- (void)setPreviewItem:(id<QLPreviewItem>)item {
+    if (_closed) return;
+    _previewItem = item;
+    _displayState = [item respondsToSelector:@selector(previewItemDisplayState)] ? item.previewItemDisplayState : nil;
+    [self refreshPreviewItem];
+}
+- (void)bn_fill:(NSView *)view {
+    for (NSView *old in self.subviews.copy) [old removeFromSuperview];
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    if (view) [self addSubview:view];
+}
+- (void)refreshPreviewItem {
+    if (_closed) return;
+    [self bn_fill:nil];
+    __weak QLPreviewView *weak = self;
+    [_preview show:_previewItem then:^(BNQLRequest *made, NSImage *image) {
+        QLPreviewView *view = weak;
+        if (made) [view bn_fill:view_of(view.bounds, made, image)];
+    }];
+}
+- (void)close {
+    _closed = YES;
+    _previewItem = nil;
+    [_preview cancel];
+    [self bn_fill:nil];
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:NSWindowWillCloseNotification object:nil];
+    if (window) [center addObserver:self selector:@selector(bn_windowCloses:) name:NSWindowWillCloseNotification object:window];
+    [super viewWillMoveToWindow:window];
+}
+- (void)bn_windowCloses:(NSNotification *)note {
+    if (_shouldCloseWithWindow) [self close];
+}
+@end
+
+@implementation NSObject (QLPreviewPanelController)
+- (BOOL)acceptsPreviewPanelControl:(QLPreviewPanel *)panel { return NO; }
+- (void)beginPreviewPanelControl:(QLPreviewPanel *)panel {}
+- (void)endPreviewPanelControl:(QLPreviewPanel *)panel {}
+@end
+
+@implementation QLPreviewPanel {
+    BNPreview *_preview;
+}
 @synthesize dataSource = _dataSource;
+@dynamic delegate;
 + (QLPreviewPanel *)sharedPreviewPanel {
     if (!shared) {
         shared = [[QLPreviewPanel alloc] initWithContentRect:NSMakeRect(200, 200, 640, 480)
@@ -47,6 +150,10 @@ static NSView *picture_view(NSRect frame, NSImage *image) {
                                                      backing:NSBackingStoreBuffered
                                                        defer:YES];
         shared.title = @"Quick Look";
+        shared.releasedWhenClosed = NO;
+        shared->_preview = [BNPreview new];
+        [NSNotificationCenter.defaultCenter addObserver:shared selector:@selector(bn_mainWindowChanged:)
+                                                   name:NSWindowDidBecomeMainNotification object:nil];
     }
     return shared;
 }
@@ -66,29 +173,12 @@ static NSView *picture_view(NSRect frame, NSImage *image) {
 
 - (void)refreshCurrentPreviewItem {
     id<QLPreviewItem> item = self.currentPreviewItem;
-    NSString *title = [item respondsToSelector:@selector(previewItemTitle)] ? item.previewItemTitle : nil;
-    if (!title) title = item.previewItemURL.lastPathComponent;
+    NSString *title = title_of(item);
     self.title = title.length ? title : @"Quick Look";
-    [_work cancel];
-    NSURL *url = item.previewItemURL;
-    BNQLRequest *work = url.isFileURL ? [[BNQLRequest alloc] initForPreview:YES ofURL:url size:CGSizeMake(1e4, 1e4) scale:1 icon:NO] : nil;
-    _work = work;
-    if (!work.type) {
-        self.contentView = [[NSView alloc] initWithFrame:self.contentView.frame];
-        return;
-    }
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        BOOL made = [work run];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self->_work == work) [self bn_show:made ? work : nil];
-        });
-    });
+    self.displayState = [item respondsToSelector:@selector(previewItemDisplayState)] ? item.previewItemDisplayState : nil;
+    [_preview show:item then:^(BNQLRequest *made, NSImage *image) { [self bn_show:made image:image]; }];
 }
-- (void)bn_show:(BNQLRequest *)made {
-    NSImage *image = nil;
-    CGImageRef picture = made && !made.text ? [made copyPicture] : NULL;
-    if (picture) image = [[NSImage alloc] initWithCGImage:picture size:NSZeroSize];
-    CGImageRelease(picture);
+- (void)bn_show:(BNQLRequest *)made image:(NSImage *)image {
     NSDictionary *said = made.properties, *info = made.generatorBundle.infoDictionary;
     CGFloat width = [said[(__bridge id)kQLPreviewPropertyWidthKey] doubleValue] ?: [info[@"QLPreviewWidth"] doubleValue] ?: image.size.width;
     CGFloat height = [said[(__bridge id)kQLPreviewPropertyHeightKey] doubleValue] ?: [info[@"QLPreviewHeight"] doubleValue] ?: image.size.height;
@@ -97,17 +187,79 @@ static NSView *picture_view(NSRect frame, NSImage *image) {
         CGFloat fit = screen.width > 0 ? MIN(1, MIN(screen.width * 0.8 / width, screen.height * 0.8 / height)) : 1;
         [self setContentSize:NSMakeSize(MAX(160, width * fit), MAX(120, height * fit))];
     }
-    NSString *name = said[(__bridge id)kQLPreviewPropertyDisplayNameKey], *text = made.text;
+    NSString *name = said[(__bridge id)kQLPreviewPropertyDisplayNameKey];
     if ([name isKindOfClass:[NSString class]] && name.length) self.title = name;
-    NSRect frame = {NSZeroPoint, self.contentView.frame.size};
-    self.contentView = image ? picture_view(frame, image)
-                       : text ? text_view(frame, text)
-                       : BNQLDistance(made.dataType, @"public.html") != NSNotFound ? web_view(frame, made)
-                       : [[NSView alloc] initWithFrame:frame];
+    self.contentView = view_of((NSRect){NSZeroPoint, self.contentView.frame.size}, made, image);
 }
-- (void)reloadData { [self refreshCurrentPreviewItem]; }
-- (void)updateController {}
+- (void)reloadData {
+    NSInteger n = [self.dataSource numberOfPreviewItemsInPreviewPanel:self];
+    self.currentPreviewItemIndex = MAX(0, MIN(_currentPreviewItemIndex, n - 1));
+}
 - (BOOL)isInFullScreenMode { return NO; }
 - (BOOL)enterFullScreenMode:(NSScreen *)screen withOptions:(NSDictionary *)options { return NO; }
 - (void)exitFullScreenModeWithOptions:(NSDictionary *)options {}
+
+/* ---- who says what it shows ---- */
+
+- (id)bn_nextController {
+    NSWindow *window = NSApp.mainWindow ?: NSApp.keyWindow;
+    if (window == self) window = nil;
+    for (NSResponder *each = window.firstResponder ?: window; each; each = each.nextResponder)
+        if ([each acceptsPreviewPanelControl:self]) return each;
+    for (id each in @[ window ?: NSNull.null, window.delegate ?: NSNull.null, window.windowController ?: NSNull.null, NSApp, NSApp.delegate ?: NSNull.null ])
+        if ([each respondsToSelector:@selector(acceptsPreviewPanelControl:)] && [each acceptsPreviewPanelControl:self]) return each;
+    return nil;
+}
+- (void)bn_setController:(id)next {
+    if (next == _currentController) return;
+    id old = _currentController;
+    _currentController = nil;
+    [old endPreviewPanelControl:self];
+    if (!next) return;
+    _currentController = next;
+    _currentPreviewItemIndex = 0;
+    [next beginPreviewPanelControl:self];
+    [self reloadData];
+}
+- (void)updateController { [self bn_setController:[self bn_nextController]]; }
+- (void)bn_mainWindowChanged:(NSNotification *)note {
+    if (self.visible && note.object != self) [self updateController];
+}
+- (void)orderFront:(id)sender {
+    if (!self.visible) [self updateController];
+    [super orderFront:sender];
+}
+- (void)makeKeyAndOrderFront:(id)sender {
+    if (!self.visible) [self updateController];
+    [super makeKeyAndOrderFront:sender];
+}
+- (void)orderOut:(id)sender {
+    [super orderOut:sender];
+    [self bn_setController:nil];
+}
+- (void)close {
+    [super close];
+    [self bn_setController:nil];
+}
+/* Space and Escape put it away and the arrows go through its items; other
+ * keys are the delegate's first, so that a list can move its selection. */
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown && !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
+        unichar key = event.charactersIgnoringModifiers.length ? [event.charactersIgnoringModifiers characterAtIndex:0] : 0;
+        if (key == ' ' || key == 0x1b) {
+            [self close];
+            return;
+        }
+        NSInteger n = [self.dataSource numberOfPreviewItemsInPreviewPanel:self];
+        if (n > 1 && (key == NSLeftArrowFunctionKey || key == NSRightArrowFunctionKey)) {
+            self.currentPreviewItemIndex = (_currentPreviewItemIndex + (key == NSRightArrowFunctionKey ? 1 : n - 1)) % n;
+            return;
+        }
+    }
+    id<QLPreviewPanelDelegate> delegate = self.delegate;
+    if ((event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp) && [delegate respondsToSelector:@selector(previewPanel:handleEvent:)] &&
+        [delegate previewPanel:self handleEvent:event])
+        return;
+    [super sendEvent:event];
+}
 @end

@@ -6,6 +6,8 @@
 @property BOOL insertWhileOpen;
 @property (strong) NSMenu *saved;
 @property BOOL blockSubmenu;
+@property (strong) NSStatusItem *status;
+@property (strong) NSMenu *statusMenu;
 @end
 
 static NSMenu *submenu(NSMenu *menu, NSString *name) {
@@ -17,8 +19,17 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
 @implementation Probe
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)choose:(NSMenuItem *)item {
+    if (self.statusMenu) printf("event %ld\n", (long)NSApp.currentEvent.type);
     printf("choice %s %ld %s\n", item.menu.title.UTF8String, (long)item.tag, NSApp.keyWindow.title.UTF8String);
     fflush(stdout);
+}
+/* The item has a menu only while its button is clicked from here. */
+- (void)statusClicked:(id)sender {
+    printf("clicked %ld\n", (long)NSApp.currentEvent.type);
+    fflush(stdout);
+    self.status.menu = self.statusMenu;
+    [self.status.button performClick:nil];
+    self.status.menu = nil;
 }
 - (void)add:(NSMenu *)menu tag:(NSInteger)tag {
     NSMenuItem *item = [menu addItemWithTitle:[NSString stringWithFormat:@"Row %ld", (long)tag]
@@ -53,6 +64,12 @@ static NSMenu *submenu(NSMenu *menu, NSString *name) {
     case 'm': self.insertWhileOpen = YES; break;
     case 't': self.saved = NSApp.mainMenu; NSApp.mainMenu = nil; break;
     case 'u': NSApp.mainMenu = self.saved; break;
+    case 'c':
+        self.statusMenu = self.status.menu;
+        self.status.menu = nil;
+        self.status.button.target = self;
+        self.status.button.action = @selector(statusClicked:);
+        break;
     case 'b': self.blockSubmenu = YES; break;
     }
     NSRect f = NSScreen.mainScreen.visibleFrame;
@@ -76,6 +93,7 @@ int main(void) {
         [v add:file tag:4];
         for (int i = 10; i < 70; i++) [v add:edit tag:i];
         NSStatusItem *status = [NSStatusBar.systemStatusBar statusItemWithLength:60];
+        v.status = status;
         status.button.title = @"Status";
         status.menu = [[NSMenu alloc] initWithTitle:@"Status"];
         [v add:status.menu tag:5];

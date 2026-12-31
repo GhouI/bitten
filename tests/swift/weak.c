@@ -15,6 +15,17 @@ long weak_read(long none), weak_pair_copy(long none), weak_pair_read(long none);
 _Bool weak_pair_any_nil(void);
 void *weak_strong(void), *weak_any_get(void), *weak_unowned_get(void);
 unsigned long swift_retainCount(void *);
+typedef struct { void *slot; } ref;
+ref *swift_weakInit(ref *, void *), *swift_weakAssign(ref *, void *), *swift_unknownObjectWeakInit(ref *, void *),
+    *swift_unknownObjectWeakAssign(ref *, void *), *swift_unknownObjectWeakCopyInit(ref *, ref *),
+    *swift_unknownObjectWeakTakeAssign(ref *, ref *);
+void *swift_weakLoadStrong(ref *), *swift_unknownObjectWeakLoadStrong(ref *);
+void swift_weakDestroy(ref *), swift_unknownObjectWeakDestroy(ref *), swift_release(void *);
+/* What a reference gives, not kept. */
+static void *peek(void *strong) {
+    swift_release(strong);
+    return strong;
+}
 
 static long notes[64];
 static int nnotes;
@@ -73,6 +84,32 @@ int main(void) {
     CHECK(weak_unowned_get() == s);
     objc_release(ns2);
     CHECK(swift_retainCount(s) == 1);
+
+    // A program sets a reference where it knows the class and loads it in
+    // code generic over it, or the other way round: they are one kind.
+    ref a, b, c;
+    s = weak_strong();
+    swift_weakInit(&a, s);
+    CHECK(peek(swift_unknownObjectWeakLoadStrong(&a)) == s);
+    swift_unknownObjectWeakInit(&b, s);
+    CHECK(peek(swift_weakLoadStrong(&b)) == s);
+    swift_unknownObjectWeakCopyInit(&c, &a);
+    CHECK(peek(swift_weakLoadStrong(&c)) == s && swift_retainCount(s) == 1);
+    weak_track(5);
+    CHECK(!swift_unknownObjectWeakLoadStrong(&a) && !swift_weakLoadStrong(&b) && !swift_unknownObjectWeakLoadStrong(&c));
+    // From one kind of object to the other and back.
+    id ns3 = new_nsobject();
+    swift_unknownObjectWeakAssign(&a, ns3);
+    CHECK(swift_unknownObjectWeakLoadStrong(&a) == ns3);
+    objc_release(ns3);
+    swift_unknownObjectWeakAssign(&b, weak_strong());
+    swift_unknownObjectWeakTakeAssign(&a, &b);
+    CHECK(peek(swift_weakLoadStrong(&a)) == weak_strong());
+    swift_unknownObjectWeakAssign(&a, ns3);
+    objc_release(ns3);
+    CHECK(!swift_unknownObjectWeakLoadStrong(&a));
+    swift_unknownObjectWeakDestroy(&a);
+    swift_weakDestroy(&c);
 
     puts("swift weak ok");
     return 0;

@@ -2301,6 +2301,9 @@ NS_SWIFT_NAME(Progress)
 @property (class, readonly, copy) NSArray<NSString *> *writableTypeIdentifiersForItemProvider;
 - (nullable NSProgress *)loadDataWithTypeIdentifier:(NSString *)typeIdentifier
                    forItemProviderCompletionHandler:(void (^)(NSData *_Nullable data, NSError *_Nullable error))completionHandler;
+@optional
+/* What this object can be written as, when that is not every object's. */
+@property (atomic, readonly, copy) NSArray<NSString *> *writableTypeIdentifiersForItemProvider;
 @end
 @protocol NSItemProviderReading <NSObject>
 @property (class, readonly, copy) NSArray<NSString *> *readableTypeIdentifiersForItemProvider;
@@ -2333,7 +2336,7 @@ typedef void (^NSItemProviderLoadHandler)(NSItemProviderCompletionHandler _Null_
                                                                                                     NSError *_Nullable error)))loadHandler;
 - (void)registerObject:(id<NSItemProviderWriting>)object visibility:(NSItemProviderRepresentationVisibility)visibility;
 @property (readonly, copy) NSArray<NSString *> *registeredTypeIdentifiers;
-- (BOOL)hasItemConformingToTypeIdentifier:(NSString *)typeIdentifier;
+- (BOOL)hasItemConformingToTypeIdentifier:(NSString *)typeIdentifier NS_SWIFT_NAME(hasItemConformingToTypeIdentifier(_:));
 - (BOOL)hasRepresentationConformingToTypeIdentifier:(NSString *)typeIdentifier fileOptions:(NSItemProviderFileOptions)fileOptions;
 - (nullable NSProgress *)loadDataRepresentationForTypeIdentifier:(NSString *)typeIdentifier
                                                completionHandler:(void (^)(NSData *_Nullable data, NSError *_Nullable error))completionHandler;
@@ -2355,6 +2358,11 @@ typedef void (^NSItemProviderLoadHandler)(NSItemProviderCompletionHandler _Null_
 - (NSArray<NSString *> *)registeredTypeIdentifiersWithFileOptions:(NSItemProviderFileOptions)fileOptions;
 @property (nullable, copy) NSItemProviderLoadHandler previewImageHandler;
 - (void)loadPreviewImageWithOptions:(NSDictionary *)options completionHandler:(NSItemProviderCompletionHandler)completionHandler;
+@end
+
+@interface NSString (NSItemProvider) <NSItemProviderReading, NSItemProviderWriting>
+@end
+@interface NSURL (NSItemProvider) <NSItemProviderReading, NSItemProviderWriting>
 @end
 
 /* What an app hands an extension, or gets back from it. */
@@ -3469,6 +3477,7 @@ extern NSAttributedStringKey const NSLinkAttributeName;
 #import <Foundation/NSArchiver.h>
 #import <Foundation/NSAppleScript.h>
 #import <Foundation/NSUserScriptTask.h>
+#import <Foundation/NSSortDescriptor.h>
 #import <Foundation/NSMetadata.h>
 #import <Foundation/NSNetService.h>
 #import <Foundation/NSNotificationQueue.h>

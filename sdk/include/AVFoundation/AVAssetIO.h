@@ -14,8 +14,20 @@ extern NSString *const AVVideoCompressionPropertiesKey, *const AVVideoAverageBit
     *const AVVideoMaxKeyFrameIntervalKey, *const AVVideoProfileLevelKey;
 enum { AVErrorDiskFull = -11807, AVErrorFileAlreadyExists = -11823, AVErrorEncoderNotFound = -11834, AVErrorOperationNotAllowed = -11862 };
 
+typedef NSString *AVMediaCharacteristic NS_TYPED_ENUM;
+typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
+    AVKeyValueStatusUnknown, AVKeyValueStatusLoading, AVKeyValueStatusLoaded, AVKeyValueStatusFailed,
+    AVKeyValueStatusCancelled,
+};
+/* Things whose properties may have to be read from a file first. */
+@protocol AVAsynchronousKeyValueLoading
+- (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError *_Nullable *_Nullable)error NS_SWIFT_NOTHROW;
+- (void)loadValuesAsynchronouslyForKeys:(NSArray<NSString *> *)keys
+                      completionHandler:(nullable void (^)(void))handler;
+@end
+
 @class AVAsset, AVMetadataItem;
-@interface AVAssetTrack : NSObject <NSCopying>
+@interface AVAssetTrack : NSObject <NSCopying, AVAsynchronousKeyValueLoading>
 @property (nullable, readonly, weak) AVAsset *asset;
 @property (readonly) int32_t trackID;
 @property (readonly) NSString *mediaType;

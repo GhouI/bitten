@@ -42,6 +42,24 @@ enum {
     X(kSecCodeInfoPList, "info-plist") \
     X(kSecCodeInfoFlags, "flags") \
     X(kSecCodeInfoStatus, "status") \
+    X(kSecCodeInfoChangedFiles, "changed-files") \
+    X(kSecCodeInfoCMS, "cms") \
+    X(kSecCodeInfoCdHashes, "cdhashes") \
+    X(kSecCodeInfoDesignatedRequirement, "designated-requirement") \
+    X(kSecCodeInfoDigestAlgorithm, "digest-algorithm") \
+    X(kSecCodeInfoDigestAlgorithms, "digest-algorithms") \
+    X(kSecCodeInfoEntitlements, "entitlements") \
+    X(kSecCodeInfoEntitlementsDict, "entitlements-dict") \
+    X(kSecCodeInfoFormat, "format") \
+    X(kSecCodeInfoImplicitDesignatedRequirement, "implicit-requirement") \
+    X(kSecCodeInfoPlatformIdentifier, "platform-identifier") \
+    X(kSecCodeInfoRequirementData, "requirement-data") \
+    X(kSecCodeInfoRequirements, "requirements") \
+    X(kSecCodeInfoRuntimeVersion, "runtime-version") \
+    X(kSecCodeInfoSource, "source") \
+    X(kSecCodeInfoTime, "signing-time") \
+    X(kSecCodeInfoTimestamp, "signing-timestamp") \
+    X(kSecCodeInfoTrust, "trust") \
     X(kSecAttrAccessible, "pdmn") \
     X(kSecAttrAccessibleWhenUnlocked, "ak") \
     X(kSecAttrAccessibleAfterFirstUnlock, "ck") \

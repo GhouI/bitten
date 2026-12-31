@@ -43,6 +43,7 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
     NSViewLayerContentsPlacementBottom = 8, NSViewLayerContentsPlacementBottomLeft = 9,
     NSViewLayerContentsPlacementLeft = 10, NSViewLayerContentsPlacementTopLeft = 11
 };
+@class NSBitmapImageRep;
 @interface NSView : NSResponder {
 @protected
     NSRect _frame;
@@ -98,6 +99,8 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsPlacement) {
 - (NSPoint)convertPoint:(NSPoint)point fromView:(nullable NSView *)view;
 - (NSPoint)convertPoint:(NSPoint)point toView:(nullable NSView *)view;
 - (nullable NSView *)hitTest:(NSPoint)point;
+- (nullable NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)rect;
+- (void)cacheDisplayInRect:(NSRect)rect toBitmapImageRep:(NSBitmapImageRep *)bitmapImageRep;
 @end
 
 @interface NSView (BittenKeyView)
@@ -178,7 +181,7 @@ extern NSString *const NSUserActivityDocumentURLKey;
 @end
 @class NSPasteboard, NSPasteboardItem;
 @protocol NSPasteboardItemDataProvider <NSObject>
-- (void)pasteboard:(nullable NSPasteboard *)pasteboard item:(NSPasteboardItem *)item provideDataForType:(NSString *)type;
+- (void)pasteboard:(nullable NSPasteboard *)pasteboard item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type;
 @optional
 - (void)pasteboardFinishedWithDataProvider:(NSPasteboard *)pasteboard;
 @end
@@ -306,7 +309,7 @@ APPKIT_EXTERN NSAppearanceName const NSAppearanceNameVibrantDark, NSAppearanceNa
 - (void)activate;
 - (nullable NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(nullable NSDate *)expiration
                             inMode:(NSRunLoopMode)mode dequeue:(BOOL)deqFlag;
-- (void)sendEvent:(NSEvent *)event;
+- (void)sendEvent:(NSEvent *)event NS_SWIFT_NAME(sendEvent(_:));
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
@@ -383,7 +386,7 @@ APPKIT_EXTERN int NSApplicationMain(int argc, const char *_Nonnull *_Nonnull arg
 @property (readonly) unsigned short keyCode;
 @property (readonly) CGFloat scrollingDeltaX;
 @property (readonly) CGFloat scrollingDeltaY;
-+ (NSPoint)mouseLocation;
+@property (class, readonly) NSPoint mouseLocation;
 + (NSEventModifierFlags)modifierFlags;
 + (nullable NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location
                            modifierFlags:(NSEventModifierFlags)flags timestamp:(NSTimeInterval)time
@@ -773,7 +776,7 @@ typedef NSString *NSUserInterfaceItemIdentifier NS_TYPED_EXTENSIBLE_ENUM;
 @property (readonly, weak) NSResponder *firstResponder;
 - (BOOL)makeFirstResponder:(nullable NSResponder *)responder;
 - (void)endEditingFor:(nullable id)object;
-- (void)sendEvent:(NSEvent *)event;
+- (void)sendEvent:(NSEvent *)event NS_SWIFT_NAME(sendEvent(_:));
 - (void)performClose:(nullable id)sender;
 @end
 @interface NSResponder (BittenEvents)
@@ -1728,7 +1731,7 @@ enum {
 @property (nullable, strong) id compositingFilter;
 @property (copy) NSArray *contentFilters;
 @property (copy) NSArray *backgroundFilters;
-- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes;
+- (void)registerForDraggedTypes:(NSArray<NSPasteboardType> *)newTypes NS_SWIFT_NAME(registerForDraggedTypes(_:));
 - (void)unregisterDraggedTypes;
 @property (readonly, copy) NSArray<NSPasteboardType> *registeredDraggedTypes;
 @property (nullable, readonly) NSScrollView *enclosingScrollView;
@@ -2724,6 +2727,7 @@ static const CGFloat NSVariableStatusItemLength = -1;
 static const CGFloat NSSquareStatusItemLength = -2;
 @class NSStatusBar;
 @interface NSStatusBarButton : NSButton
+@property BOOL appearsDisabled;
 @end
 @interface NSStatusItem : NSObject
 @property (readonly, weak) NSStatusBar *statusBar;
@@ -3017,6 +3021,7 @@ typedef NS_OPTIONS(NSUInteger, NSWritingToolsResultOptions) {
 + (void)trackEventsMatchingMask:(NSEventMask)mask timeout:(NSTimeInterval)timeout mode:(NSRunLoopMode)mode
                         handler:(void (^)(NSEvent *_Nullable event, BOOL *stop))trackingHandler;
 @property (class, readonly) NSUInteger pressedMouseButtons;
+@property (class, readonly) NSTimeInterval doubleClickInterval, keyRepeatDelay, keyRepeatInterval;
 @end
 
 @interface NSDockTile : NSObject
@@ -3084,6 +3089,12 @@ typedef NS_ENUM(NSInteger, NSColorType) { NSColorTypeComponentBased = 0, NSColor
 - (void)performActionForItem:(id)item;
 - (void)showAllHelpTopicsForSearchString:(NSString *)searchString;
 @end
+APPKIT_EXTERN BOOL NSPerformService(NSString *itemName, NSPasteboard *_Nullable pboard);
+APPKIT_EXTERN void NSUpdateDynamicServices(void);
+APPKIT_EXTERN void NSRegisterServicesProvider(id _Nullable provider, NSString *name);
+APPKIT_EXTERN void NSUnregisterServicesProvider(NSString *name);
+APPKIT_EXTERN NSInteger NSSetShowsServicesMenuItem(NSString *itemName, BOOL enabled);
+APPKIT_EXTERN BOOL NSShowsServicesMenuItem(NSString *itemName);
 @interface NSApplication (BittenServices)
 - (void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
 - (void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;

@@ -152,7 +152,24 @@ static const void *binding_buffer(Bindings *b, int i) { return i < 0 || i >= BN_
 typedef struct { float v[16][4]; } VOut;
 
 
-static void shade_vertex(DrawState *s, uint32_t vid, uint32_t iid, VOut *out) {
+/* An attribute in the type its argument has. */
+static void put_attribute(const char *type, const uint32_t lanes[4], uint8_t *slot) {
+    if (!strncmp(type, "half", 4)) {
+        for (int i = 0; i < 4; i++) {
+            float f;
+            memcpy(&f, &lanes[i], 4);
+            uint16_t h = float_to_half(f);
+            memcpy(slot + i * 2, &h, 2);
+        }
+        return;
+    }
+    if (*type == 'u') type++;
+    int size = !strncmp(type, "short", 5) ? 2 : !strncmp(type, "char", 4) || !strncmp(type, "bool", 4) ? 1 : 4;
+    for (int i = 0; i < 4; i++) memcpy(slot + i * size, &lanes[i], size);
+}
+
+static void shade_vertex(DrawState *s, uint32_t vid, uint32_t instance, uint32_t base, VOut *out) {
+    uint32_t iid = base + instance;
     BNMTLFunction *f = s->p->_vertex;
     uint8_t args[24 * 16] __attribute__((aligned(16)));
     memset(args, 0, sizeof args);
@@ -163,6 +180,12 @@ static void shade_vertex(DrawState *s, uint32_t vid, uint32_t iid, VOut *out) {
         switch (a->kind) {
         case A_VERTEX_ID: memcpy(slot, &vid, 4); break;
         case A_INSTANCE_ID: memcpy(slot, &iid, 4); break;
+        case A_ATTRIBUTE: {
+            uint32_t lanes[4];
+            if (bitten_metal_attribute(&s->p->_pipe, a->index, (const void *const *)s->vb->args.buffers, vid, instance, base, lanes))
+                put_attribute(a->input, lanes, slot);
+            break;
+        }
         case A_BUFFER: {
             const void *p = binding_buffer(s->vb, a->index);
             memcpy(slot, &p, sizeof p);
@@ -438,7 +461,7 @@ static bool key_function(KeyHash *k, BNMTLFunction *f, Bindings *b, bool narrow)
     key_add(k, &f->_entry, sizeof f->_entry);
     for (int i = 0; i < f->_nargs; i++) {
         Arg *a = &f->_args[i];
-        if (a->kind == A_TEXTURE || a->kind == A_SAMPLER || a->kind == A_OTHER) return false;
+        if (a->kind == A_TEXTURE || a->kind == A_SAMPLER || a->kind == A_ATTRIBUTE || a->kind == A_OTHER) return false;
         key_add(k, &a->kind, sizeof a->kind);
         key_add(k, &a->slot, sizeof a->slot);
         if (a->kind != A_BUFFER) continue;
@@ -548,7 +571,7 @@ static void draw_shaded(DrawState *s, MTLPrimitiveType type, NSUInteger start, N
     if (!verts) return;
     for (NSUInteger inst = 0; inst < instances; inst++) {
         for (NSUInteger i = 0; i < count; i++)
-            shade_vertex(s, indices ? indices[i] : (uint32_t)(start + i), (uint32_t)(base + inst), &verts[i]);
+            shade_vertex(s, indices ? indices[i] : (uint32_t)(start + i), (uint32_t)inst, (uint32_t)base, &verts[i]);
         if (type == MTLPrimitiveTypeTriangle) {
             for (NSUInteger i = 0; i + 2 < count; i += 3)
                 raster_triangle(s, &verts[i], &verts[i + 1], &verts[i + 2], &verts[i]);

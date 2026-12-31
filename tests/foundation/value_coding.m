@@ -6,13 +6,6 @@
 
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); exit(1); } } while (0)
 
-@interface NSSortDescriptor : NSObject <NSCopying, NSSecureCoding>
-- (instancetype)initWithKey:(NSString *)key ascending:(BOOL)ascending selector:(SEL)selector;
-@property (readonly) NSString *key;
-@property (readonly) BOOL ascending;
-@property (readonly) SEL selector;
-@end
-
 /* A coder that is not an archiver: what an object writes, by key. */
 @interface Keys : NSCoder
 @property NSMutableDictionary *values;

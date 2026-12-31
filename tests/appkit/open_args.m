@@ -18,6 +18,12 @@
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     BOOL off = getenv("OPEN_ARGS_OFF") != NULL;
+    /* why it was launched is the event it finishes launching in */
+    NSAppleEventDescriptor *why = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    if (why.eventClass != kCoreEventClass || why.eventID != (off ? kAEOpenApplication : kAEOpenDocuments)) {
+        printf("FAIL: launched by %s\n", why.description.UTF8String);
+        _exit(1);
+    }
     BOOL ok = off ? !_files : _files.count == 1 && [_files[0] isEqual:NSBundle.mainBundle.executablePath];
     if (!ok) printf("FAIL: opened %s\n", _files.description.UTF8String);
     else if (!off) {

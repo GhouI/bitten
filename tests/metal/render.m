@@ -184,6 +184,50 @@ int main(int argc, char **argv) {
     pixel(big, 512, 320, p);                      /* white at half alpha over blue */
     CHECK(near(p[0], 255) && near(p[1], 128) && near(p[2], 128));
 
+    /* vertex attributes: a square's corners by vertex, and whole numbers of
+     * every size by instance, starting at the second */
+    {
+        MTLRenderPipelineDescriptor *ap = [MTLRenderPipelineDescriptor new];
+        ap.vertexFunction = [lib newFunctionWithName:@"attribute_vertex"];
+        ap.fragmentFunction = [lib newFunctionWithName:@"tint_fragment"];
+        ap.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        CHECK(ap.vertexFunction && ![dev newRenderPipelineStateWithDescriptor:ap error:&err] && [err.localizedDescription containsString:@"missing"]);
+        err = nil;
+        typedef struct { uint32_t at[2]; int16_t shift[2]; uint16_t size[2]; uint8_t color[4], last, pad[3]; } Square;
+        MTLVertexDescriptor *v = [MTLVertexDescriptor vertexDescriptor];
+        const struct { MTLVertexFormat format; NSUInteger offset, buffer; } from[] = {
+            {MTLVertexFormatFloat2, 8, 3}, {MTLVertexFormatUInt2, offsetof(Square, at), 0}, {MTLVertexFormatShort2, offsetof(Square, shift), 0},
+            {MTLVertexFormatUShort2, offsetof(Square, size), 0}, {MTLVertexFormatUChar4, offsetof(Square, color), 0}, {MTLVertexFormatUChar, offsetof(Square, last), 0}};
+        for (int i = 0; i < 6; i++) v.attributes[i].format = from[i].format, v.attributes[i].offset = from[i].offset, v.attributes[i].bufferIndex = from[i].buffer;
+        v.layouts[0].stride = sizeof(Square);
+        v.layouts[0].stepFunction = MTLVertexStepFunctionPerInstance;
+        v.layouts[3].stride = 16;
+        ap.vertexDescriptor = v;
+        id<MTLRenderPipelineState> squares = [dev newRenderPipelineStateWithDescriptor:ap error:&err];
+        CHECK(squares && !err);
+        const float corners[4][4] = {{9, 9, 0, 0}, {9, 9, 1, 0}, {9, 9, 0, 1}, {9, 9, 1, 1}};
+        const Square list[3] = {{{0, 0}, {0, 0}, {16, 16}, {255, 255, 255, 255}, 7}, {{4, 3}, {-3, -2}, {3, 5}, {255, 0, 0, 255}, 7}, {{8, 8}, {2, 0}, {4, 4}, {0, 255, 0, 255}, 7}};
+        const float white4[8] = {0, 0, 0, 0, 1, 1, 1, 1};
+        MTLRenderPassDescriptor *p2 = [MTLRenderPassDescriptor renderPassDescriptor];
+        p2.colorAttachments[0].texture = target;
+        p2.colorAttachments[0].loadAction = MTLLoadActionClear;
+        id<MTLCommandBuffer> b = [q commandBuffer];
+        enc = [b renderCommandEncoderWithDescriptor:p2];
+        [enc setRenderPipelineState:squares];
+        [enc setVertexBytes:list length:sizeof list atIndex:0];
+        [enc setVertexBytes:corners length:sizeof corners atIndex:3];
+        [enc setFragmentBytes:white4 length:sizeof white4 atIndex:0];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:2 baseInstance:1];
+        [enc endEncoding];
+        [b commit];
+        [b waitUntilCompleted];
+        for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+            pixel(target, x, y, p);
+            BOOL red = x >= 1 && x < 4 && y >= 1 && y < 6, green = x >= 10 && x < 14 && y >= 8 && y < 12;
+            CHECK(p[2] == (red ? 255 : 0) && p[1] == (green ? 255 : 0) && p[0] == 0);
+        }
+    }
+
     /* A pass's first draw after a clear, with no textures, is kept and
      * copied when the same draw comes again; what it reads still counts:
      * a tint changed in place, another clear colour, another target. */

@@ -121,6 +121,9 @@ static void bn_dump_tree(NSView *v, int depth) {
                     CGImageGetWidth((__bridge CGImageRef)contents), CGImageGetHeight((__bridge CGImageRef)contents),
                     [l.contentsGravity UTF8String] ?: "-", l.contentsScale,
                     (unsigned)CGImageGetAlphaInfo((__bridge CGImageRef)contents), l.isOpaque ? " opaque" : "");
+        else if (contents)
+            fprintf(stderr, "%*s  contents %s gravity %s scale %g%s\n", depth * 2, "", [contents description].UTF8String,
+                    [l.contentsGravity UTF8String] ?: "-", l.contentsScale, l.isOpaque ? " opaque" : "");
         for (CALayer *sub in l.sublayers) {
             id d = [sub valueForKey:@"delegate"];
             fprintf(stderr, "%*s  sublayer %s frame=%s delegate=%s sublayers=%lu\n", depth * 2, "", object_getClassName(sub),
