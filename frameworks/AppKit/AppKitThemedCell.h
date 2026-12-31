@@ -19,6 +19,9 @@ NSEdgeInsets bn_popup_insets(NSControlSize size);
 /* Where the bezel is in a control: as tall as `height`, however tall the
  * frame, and with the room above and below shared as the insets share it. */
 NSRect bn_bezel_rect(NSRect bounds, NSEdgeInsets insets, CGFloat height, BOOL flipped);
+NSSize bn_button_content(NSSize image, NSSize title, NSCellImagePosition position);
+NSRect bn_button_face(NSRect bounds, NSBezelStyle style, NSControlSize size, CGFloat content, BOOL flipped);
+CGFloat bn_button_radius(NSBezelStyle style, NSControlSize size, NSRect face);
 /* What a pop-up button has at its right end, or a pull-down one (single). */
 void bn_draw_menu_arrows(NSRect frame, BOOL single, NSColor *ink);
 

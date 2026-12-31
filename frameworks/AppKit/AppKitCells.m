@@ -406,6 +406,7 @@ PASS(BOOL, isHighlighted, isHighlighted, setHighlighted)
 PASS(NSImage *, image, image, setImage)
 PASS(NSControlStateValue, state, state, setState)
 PASS(NSFont *, font, font, setFont)
+PASS(NSControlSize, controlSize, controlSize, setControlSize)
 - (id)objectValue {
     NSButton *b = OWNER;
     return b ? b.title : [super objectValue];
@@ -594,6 +595,17 @@ PASS(NSFont *, font, font, setFont)
     BNThemedCell what = self._bn_themed;
     return what == BNThemedCheckBox || what == BNThemedRadio;
 }
+- (NSRect)_bn_faceForBounds:(NSRect)bounds inView:(NSView *)view {
+    NSImage *image = self._bn_imageShown;
+    NSSize title = self._bn_showsTitle ? self._bn_titleShown.size : NSZeroSize;
+    CGFloat height = bn_button_content(image ? image.size : NSZeroSize, title, self.imagePosition).height;
+    return bn_button_face(bounds, self.bezelStyle, self.controlSize, height, view.isFlipped);
+}
+- (NSRect)drawingRectForBounds:(NSRect)rect {
+    if (self.isBordered && !self._bn_isCheck && ![self isKindOfClass:[NSPopUpButtonCell class]])
+        rect = [self _bn_faceForBounds:rect inView:self.controlView];
+    return [super drawingRectForBounds:rect];
+}
 - (NSRect)titleRectForBounds:(NSRect)rect {
     if (self._bn_isCheck) return NSMakeRect(rect.origin.x + 20, rect.origin.y, MAX(0, rect.size.width - 20), rect.size.height);
     NSRect r = [super titleRectForBounds:rect];
@@ -631,12 +643,12 @@ PASS(NSFont *, font, font, setFont)
     if (self.isTransparent || self._bn_isCheck) return;
     if (self._bn_themed == BNThemedDisclosure && [self _bn_drawThemed:BNThemedDisclosure inFrame:frame]) return;
     if (!self.isBordered) return;
-    if (self.bezelStyle == NSBezelStylePush)
-        frame = bn_bezel_rect(frame, bn_push_insets(self.controlSize), bn_push_height(self.controlSize), controlView.isFlipped);
+    frame = [self _bn_faceForBounds:frame inView:controlView];
     NSColor *face = _backgroundColor ?: self._bn_isAccented ? NSColor.controlAccentColor : NSColor.controlColor;
     if (self.isHighlighted) face = [face blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
     [face setFill];
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 0.5, 0.5) xRadius:5 yRadius:5];
+    CGFloat radius = bn_button_radius(self.bezelStyle, self.controlSize, frame);
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 0.5, 0.5) xRadius:radius yRadius:radius];
     [p fill];
     [[NSColor colorWithWhite:0 alpha:0.15] setStroke];
     [p stroke];
@@ -645,15 +657,15 @@ PASS(NSFont *, font, font, setFont)
 - (NSRect)focusRingMaskBoundsForFrame:(NSRect)frame inView:(NSView *)view {
     if (self.isTransparent) return NSZeroRect;
     if (self._bn_isCheck) return NSMakeRect(frame.origin.x + 2, NSMidY(frame) - 7, 14, 14);
-    if (self.isBordered && self.bezelStyle == NSBezelStylePush)
-        return bn_bezel_rect(frame, bn_push_insets(self.controlSize), bn_push_height(self.controlSize), view.isFlipped);
+    if (self.isBordered) return [self _bn_faceForBounds:frame inView:view];
     return frame;
 }
 - (void)drawFocusRingMaskWithFrame:(NSRect)frame inView:(NSView *)view {
     NSRect r = [self focusRingMaskBoundsForFrame:frame inView:view];
     if (NSIsEmptyRect(r)) return;
     if (self._bn_isCheck || self.isBordered) {
-        CGFloat radius = self._bn_themed == BNThemedRadio ? 7 : self._bn_isCheck ? 3.5 : 5;
+        CGFloat radius = self._bn_themed == BNThemedRadio ? 7 : self._bn_isCheck ? 3.5
+                         : bn_button_radius(self.bezelStyle, self.controlSize, r);
         [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
         return;
     }
@@ -930,6 +942,8 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
         ![cell isKindOfClass:[NSPopUpButtonCell class]]) {
         NSButton *b = (NSButton *)self;
         [b setButtonType:[cell _bn_buttonType]];
+        b.controlSize = [cell controlSize];
+        if ([cell font]) b.font = [cell font];
         b.bezelStyle = [cell bezelStyle];
         b.bordered = [cell isBordered];
         b.imagePosition = [cell imagePosition];

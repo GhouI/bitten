@@ -83,7 +83,7 @@ NSString *const NSControlTextDidChangeNotification = @"NSControlTextDidChangeNot
 - (void)takeFloatValueFrom:(id)sender { self.doubleValue = [sender floatValue]; }
 - (void)takeIntegerValueFrom:(id)sender { self.integerValue = [sender integerValue]; }
 - (void)takeIntValueFrom:(id)sender { self.integerValue = [sender intValue]; }
-- (NSFont *)font { return _font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]; }
+- (NSFont *)font { return _font ?: [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:self.controlSize]]; }
 - (void)setFont:(NSFont *)font { _font = font; }
 /* The size the control wants within `size` (its fitting size). */
 - (NSSize)sizeThatFits:(NSSize)size {
