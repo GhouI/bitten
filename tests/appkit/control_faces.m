@@ -45,6 +45,45 @@ static int dark(int x0, int y0, int x1, int y1) {
 }
 static int blue(int x, int y) { return px[y][x][2] - px[y][x][0] > 100; }
 
+static void push_sizes(void) {
+    const struct { NSControlSize size; CGFloat push, toolbar, accessory; } sizes[] = {
+        {NSControlSizeMini, 14, 15, 17}, {NSControlSizeSmall, 17, 18, 17},
+        {NSControlSizeRegular, 20, 22, 19}, {NSControlSizeLarge, 28, 28, 25}
+    };
+    NSButton *b = [NSButton buttonWithTitle:@"Action" target:nil action:NULL];
+    NSButtonCell *cell = b.cell;
+    for (int i = 0; i < 4; i++) {
+        b.controlSize = sizes[i].size;
+        CHECK(cell.controlSize == b.controlSize);
+        CHECK(b.font.pointSize == [NSFont systemFontSizeForControlSize:b.controlSize]);
+        b.bezelStyle = NSBezelStylePush;
+        CHECK(b.intrinsicContentSize.height == sizes[i].push);
+        b.bezelStyle = NSBezelStyleToolbar;
+        CHECK(b.intrinsicContentSize.height == sizes[i].toolbar);
+        CHECK(b.fittingSize.height == sizes[i].toolbar + 1);
+        b.frame = NSMakeRect(0, 0, W, H);
+        NSRect bezel = [cell focusRingMaskBoundsForFrame:b.bounds inView:b];
+        CHECK(bezel.size.height == sizes[i].toolbar);
+        for (int viaCell = 0; viaCell < 2; viaCell++) {
+            if (viaCell) drawn_in(b, ^{ [cell drawWithFrame:b.bounds inView:b]; });
+            else draw_view(b);
+            CHECK(px[(int)NSMinY(bezel)][W / 2][0] < 250 && px[(int)NSMaxY(bezel) - 1][W / 2][0] < 250);
+            CHECK(px[1][W / 2][0] == 255 && px[H - 2][W / 2][0] == 255);
+        }
+        b.bezelStyle = NSBezelStyleRoundRect;
+        CHECK(b.fittingSize.height == sizes[i].accessory);
+    }
+    b.font = [NSFont systemFontOfSize:18];
+    cell.controlSize = NSControlSizeSmall;
+    CHECK(b.controlSize == NSControlSizeSmall && b.font.pointSize == 18);
+    b.bezelStyle = NSBezelStyleFlexiblePush;
+    CHECK(b.fittingSize.height > sizes[1].push);
+    CHECK(NSEqualRects([cell focusRingMaskBoundsForFrame:b.bounds inView:b], b.bounds));
+    b.bordered = NO;
+    b.bezelStyle = NSBezelStyleToolbar;
+    CHECK(NSEqualRects([cell focusRingMaskBoundsForFrame:b.bounds inView:b], b.bounds));
+}
+
 @interface Counter : NSObject
 @property int count;
 @end
@@ -90,6 +129,7 @@ static void click(NSView *v, CGFloat x, CGFloat y) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        push_sizes();
         NSRect whole = NSMakeRect(0, 0, W, H);
 
         NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:whole pullsDown:NO];

@@ -406,6 +406,7 @@ PASS(BOOL, isHighlighted, isHighlighted, setHighlighted)
 PASS(NSImage *, image, image, setImage)
 PASS(NSControlStateValue, state, state, setState)
 PASS(NSFont *, font, font, setFont)
+PASS(NSControlSize, controlSize, controlSize, setControlSize)
 - (id)objectValue {
     NSButton *b = OWNER;
     return b ? b.title : [super objectValue];
@@ -631,12 +632,12 @@ PASS(NSFont *, font, font, setFont)
     if (self.isTransparent || self._bn_isCheck) return;
     if (self._bn_themed == BNThemedDisclosure && [self _bn_drawThemed:BNThemedDisclosure inFrame:frame]) return;
     if (!self.isBordered) return;
-    if (self.bezelStyle == NSBezelStylePush)
-        frame = bn_bezel_rect(frame, bn_push_insets(self.controlSize), bn_push_height(self.controlSize), controlView.isFlipped);
+    frame = bn_button_face(frame, self.bezelStyle, self.controlSize, controlView.isFlipped);
     NSColor *face = _backgroundColor ?: self._bn_isAccented ? NSColor.controlAccentColor : NSColor.controlColor;
     if (self.isHighlighted) face = [face blendedColorWithFraction:0.15 ofColor:NSColor.blackColor];
     [face setFill];
-    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 0.5, 0.5) xRadius:5 yRadius:5];
+    CGFloat radius = bn_button_radius(self.bezelStyle, self.controlSize, frame);
+    NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame, 0.5, 0.5) xRadius:radius yRadius:radius];
     [p fill];
     [[NSColor colorWithWhite:0 alpha:0.15] setStroke];
     [p stroke];
@@ -645,15 +646,15 @@ PASS(NSFont *, font, font, setFont)
 - (NSRect)focusRingMaskBoundsForFrame:(NSRect)frame inView:(NSView *)view {
     if (self.isTransparent) return NSZeroRect;
     if (self._bn_isCheck) return NSMakeRect(frame.origin.x + 2, NSMidY(frame) - 7, 14, 14);
-    if (self.isBordered && self.bezelStyle == NSBezelStylePush)
-        return bn_bezel_rect(frame, bn_push_insets(self.controlSize), bn_push_height(self.controlSize), view.isFlipped);
+    if (self.isBordered) return bn_button_face(frame, self.bezelStyle, self.controlSize, view.isFlipped);
     return frame;
 }
 - (void)drawFocusRingMaskWithFrame:(NSRect)frame inView:(NSView *)view {
     NSRect r = [self focusRingMaskBoundsForFrame:frame inView:view];
     if (NSIsEmptyRect(r)) return;
     if (self._bn_isCheck || self.isBordered) {
-        CGFloat radius = self._bn_themed == BNThemedRadio ? 7 : self._bn_isCheck ? 3.5 : 5;
+        CGFloat radius = self._bn_themed == BNThemedRadio ? 7 : self._bn_isCheck ? 3.5
+                         : bn_button_radius(self.bezelStyle, self.controlSize, r);
         [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
         return;
     }

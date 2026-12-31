@@ -103,6 +103,7 @@ static void scrolled_content(void) {
 /* A box grows with what its content view holds. */
 @interface NSBox (Used)
 @property NSInteger titlePosition;
+@property (getter=isTransparent) BOOL transparent;
 @property NSSize contentViewMargins;
 @property (strong) NSView *contentView;
 @end
@@ -121,6 +122,32 @@ static void boxed_content(void) {
     RECT(box, 10, 140, 180, 60);
     RECT(box.contentView, 4, 5, 172, 50);
     RECT(row, 0, 0, 172, 50);
+}
+static void transparent_group(void) {
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    NSBox *box = [NSBox new];
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    box.titlePosition = 0;
+    box.transparent = YES;
+    box.contentViewMargins = NSZeroSize;
+    [host addSubview:box];
+    NSButton *button = [NSButton buttonWithTitle:@"Inspect" target:nil action:NULL];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.bezelStyle = NSBezelStyleTexturedRounded;
+    [box.contentView addSubview:button];
+    [NSLayoutConstraint activateConstraints:@[
+        [box.centerXAnchor constraintEqualToAnchor:host.centerXAnchor],
+        [box.centerYAnchor constraintEqualToAnchor:host.centerYAnchor],
+        [box.widthAnchor constraintEqualToConstant:154], [box.heightAnchor constraintEqualToConstant:36],
+        [button.centerXAnchor constraintEqualToAnchor:box.contentView.centerXAnchor],
+        [button.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:10],
+        [button.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-10]
+    ]];
+    [host layoutSubtreeIfNeeded];
+    RECT(box, 20, 28, 160, 42);
+    RECT(box.contentView, 0, 0, 160, 42);
+    CHECK(button.frame.size.height == 23 && button.frame.origin.y == 9);
+    CHECK(NSEqualSizes(button.frame.size, button.fittingSize));
 }
 
 static BOOL refused(NSString *format, NSDictionary *views) {
@@ -717,6 +744,7 @@ int main(void) {
     leaving_views();
     scrolled_content();
     boxed_content();
+    transparent_group();
 
     printf("layout ok\n");
     return 0;

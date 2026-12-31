@@ -39,6 +39,57 @@ NSRect bn_bezel_rect(NSRect b, NSEdgeInsets in, CGFloat height, BOOL flipped) {
     return b;
 }
 
+static NSEdgeInsets button_insets(NSBezelStyle style, NSControlSize size) {
+    switch (style) {
+    case NSBezelStyleAutomatic:
+    case NSBezelStylePush:
+    case NSBezelStylePushDisclosure: return bn_push_insets(size);
+    case NSBezelStyleToolbar: return NSEdgeInsetsMake(0, 0, 1, 0);
+    default: return NSEdgeInsetsZero;
+    }
+}
+
+/* Fixed-height bezels have a size independent of their title. Flexible and
+ * square buttons take their height from the contents or the supplied frame. */
+static CGFloat button_height(NSBezelStyle style, NSControlSize size) {
+    switch (style) {
+    case NSBezelStyleAutomatic:
+    case NSBezelStylePush:
+    case NSBezelStylePushDisclosure: return bn_push_height(size);
+    case NSBezelStyleToolbar:
+        return size == NSControlSizeMini ? 15 : size == NSControlSizeSmall ? 18 : size == NSControlSizeLarge ? 28 : 22;
+    case NSBezelStyleAccessoryBar:
+    case NSBezelStyleAccessoryBarAction:
+        return size == NSControlSizeMini || size == NSControlSizeSmall ? 17 : size == NSControlSizeLarge ? 25 : 19;
+    case NSBezelStyleBadge: return size == NSControlSizeLarge ? 21 : 17;
+    default: return 0;
+    }
+}
+NSRect bn_button_face(NSRect bounds, NSBezelStyle style, NSControlSize size, BOOL flipped) {
+    CGFloat height = button_height(style, size);
+    if (!height) return bounds;
+    NSEdgeInsets in = button_insets(style, size);
+    if (in.top + in.bottom && style != NSBezelStyleToolbar) return bn_bezel_rect(bounds, in, height, flipped);
+    CGFloat room = MAX(0, bounds.size.height - height);
+    bounds.origin.y += flipped ? floor(room / 2) : ceil(room / 2);
+    bounds.size.height -= room;
+    return bounds;
+}
+CGFloat bn_button_radius(NSBezelStyle style, NSControlSize size, NSRect face) {
+    switch (style) {
+    case NSBezelStyleSmallSquare:
+    case NSBezelStyleShadowlessSquare:
+    case NSBezelStyleTexturedSquare: return 0;
+    case NSBezelStyleBadge:
+    case NSBezelStyleCircular:
+    case NSBezelStyleHelpButton:
+    case NSBezelStyleAccessoryBar:
+    case NSBezelStyleAccessoryBarAction: return MIN(NSWidth(face), NSHeight(face)) / 2;
+    case NSBezelStyleToolbar: return size == NSControlSizeLarge ? 5 : size == NSControlSizeRegular ? 4 : 3;
+    default: return size == NSControlSizeMini ? 3 : size == NSControlSizeSmall ? 4 : size == NSControlSizeLarge ? 7 : 5;
+    }
+}
+
 static BOOL is_dark(NSColor *color) {
     NSColor *c = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
     return c && 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent < 0.6;
@@ -261,18 +312,19 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     NSEdgeInsets in = self.alignmentRectInsets;
     if (self._bn_isCheck) return NSMakeSize(w + 20 - in.left, MAX(h, self.controlSize == NSControlSizeRegular ? 16 : 14));
     if (!_bordered) return NSMakeSize(w + 4, h + 2);
-    if (_bezelStyle == NSBezelStylePush) return NSMakeSize(w + 24, bn_push_height_for(h, self.controlSize));
-    return NSMakeSize(w + 24, MAX(h + 8, 22));
+    CGFloat height = button_height(_bezelStyle, self.controlSize);
+    CGFloat pad = self.controlSize == NSControlSizeMini ? 6 : self.controlSize == NSControlSizeSmall ? 8
+                  : self.controlSize == NSControlSizeLarge ? 16 : 12;
+    if (_bezelStyle == NSBezelStyleToolbar || _bezelStyle == NSBezelStyleAccessoryBarAction ||
+        _bezelStyle == NSBezelStyleAccessoryBar) pad = MAX(4, pad - 4);
+    if (_bezelStyle == NSBezelStyleBadge || _bezelStyle == NSBezelStyleSmallSquare) pad = 6;
+    return NSMakeSize(w + pad * 2, height ?: MAX(h + 8, bn_push_height(self.controlSize)));
 }
 - (NSEdgeInsets)alignmentRectInsets {
     if (self._bn_isCheck) return self.controlSize == NSControlSizeRegular ? NSEdgeInsetsMake(1, 2, 1, 0) : NSEdgeInsetsZero;
-    return _bordered && _bezelStyle == NSBezelStylePush ? bn_push_insets(self.controlSize) : NSEdgeInsetsZero;
+    return _bordered ? button_insets(_bezelStyle, self.controlSize) : NSEdgeInsetsZero;
 }
 - (NSSize)fittingSize { return [self frameForAlignmentRect:(NSRect){NSZeroPoint, self.intrinsicContentSize}].size; }
-- (NSRect)_bn_bezelRect {
-    if (!_bordered || _bezelStyle != NSBezelStylePush) return self.bounds;
-    return bn_bezel_rect(self.bounds, bn_push_insets(self.controlSize), self.intrinsicContentSize.height, self.isFlipped);
-}
 /* A cell of the program's own class that draws some part itself. */
 - (NSButtonCell *)_bn_drawingCell {
     NSButtonCell *cell = [self _bn_existingCell];
@@ -335,8 +387,9 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
         bn_draw_themed_cell(b, BNThemedDisclosure, self.controlSize, _state, self.isEnabled, pressed);
         return;
     } else if (_bordered) {
-        content = self._bn_bezelRect;
-        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(content, 1) xRadius:5 yRadius:5];
+        content = bn_button_face(b, _bezelStyle, self.controlSize, self.isFlipped);
+        CGFloat radius = bn_button_radius(_bezelStyle, self.controlSize, content);
+        NSBezierPath *p = [NSBezierPath bezierPathWithRoundedRect:inset(content, 0.5) xRadius:radius yRadius:radius];
         /* A button that is on, and the one Return presses. */
         BOOL accented = (on && _type != NSButtonTypeMomentaryPushIn) ||
                         (_bezelStyle == NSBezelStylePush && self.isEnabled && [_keyEquivalent isEqualToString:@"\r"]);
