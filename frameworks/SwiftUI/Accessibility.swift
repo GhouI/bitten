@@ -56,6 +56,8 @@ public struct AccessibilityActionKind: Equatable, Sendable {
   public static let `default` = AccessibilityActionKind(id: 0)
   public static let escape = AccessibilityActionKind(id: 1)
   public static let magicTap = AccessibilityActionKind(id: 2)
+  public static let delete = AccessibilityActionKind(id: 4)
+  public static let showMenu = AccessibilityActionKind(id: 5)
   public init(named name: Text) { id = 3 }
   init(id: Int) { self.id = id }
 }
@@ -144,64 +146,144 @@ public struct AccessibilityAttachmentModifier: ViewModifier {
 extension View {
   /// (What stands for the view to assistive technology is dropped too.)
   public func accessibilityRepresentation<V: View>(@ViewBuilder representation: () -> V) -> some View { return self }
-  public func accessibilityValue<S: StringProtocol>(_ value: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityHint<S: StringProtocol>(_ hint: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityLabel(_ label: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityLabel(_ label: LocalizedStringKey) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityLabel<S: StringProtocol>(_ label: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityHint(_ hint: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityHint(_ hint: LocalizedStringKey) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityValue(_ value: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityValue(_ value: LocalizedStringKey) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityIdentifier(_ identifier: String) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityHidden(_ hidden: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
-  public func accessibilityRemoveTraits(_ traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
   public func accessibilityElement(children: AccessibilityChildBehavior = .ignore) -> some View { return self }
   public func accessibilityActions<C: View>(@ViewBuilder _ content: () -> C) -> some View { return self }
-  public func accessibilityAction(_ actionKind: AccessibilityActionKind = .default, _ handler: @escaping () -> Void)
-    -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
-    return modifier(AccessibilityAttachmentModifier())
-  }
+}
+// Every form there is, on a view and on one that has an attachment already.
+extension View {
+  public func accessibilityLabel(_ text: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityLabel(_ key: LocalizedStringKey) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityLabel<S: StringProtocol>(_ string: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityLabel(_ text: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityLabel(_ key: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityLabel<S: StringProtocol>(_ string: S, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityValue(_ text: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityValue(_ key: LocalizedStringKey) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityValue<S: StringProtocol>(_ string: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityValue(_ text: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityValue(_ key: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityValue<S: StringProtocol>(_ string: S, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityHint(_ text: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityHint(_ key: LocalizedStringKey) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityHint<S: StringProtocol>(_ string: S) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityHint(_ text: Text, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityHint(_ key: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityHint<S: StringProtocol>(_ string: S, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityInputLabels(_ labels: [Text]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityInputLabels(_ keys: [LocalizedStringKey]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityInputLabels<S: StringProtocol>(_ strings: [S]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityIdentifier(_ identifier: String) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityHidden(_ hidden: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityHidden(_ hidden: Bool, isEnabled: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityRemoveTraits(_ traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilitySortPriority(_ priority: Double) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityRespondsToUserInteraction(_ respondsToUserInteraction: Bool = true) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityHeading(_ level: AccessibilityHeadingLevel) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityTextContentType(_ type: AccessibilityTextContentType) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityActivationPoint(_ point: CGPoint) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityActivationPoint(_ point: UnitPoint) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityAction(_ actionKind: AccessibilityActionKind = .default, _ handler: @escaping () -> Void) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityAction(named name: Text, _ handler: @escaping () -> Void) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityAction(named key: LocalizedStringKey, _ handler: @escaping () -> Void) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  @_disfavoredOverload
+  public func accessibilityAction<S: StringProtocol>(named name: S, _ handler: @escaping () -> Void) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityAdjustableAction(_ handler: @escaping (AccessibilityAdjustmentDirection) -> Void) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibilityScrollAction(_ handler: @escaping (Edge) -> Void) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(label: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(value: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(hint: Text) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(hidden: Bool) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(identifier: String) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(addTraits traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(removeTraits traits: AccessibilityTraits) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(sortPriority: Double) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(inputLabels: [Text]) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(selectionIdentifier: AnyHashable) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(activationPoint: CGPoint) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
+  public func accessibility(activationPoint: UnitPoint) -> ModifiedContent<Self, AccessibilityAttachmentModifier> { return modifier(.init()) }
 }
 extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
-  public func accessibilityLabel(_ label: Text) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityLabel(_ label: LocalizedStringKey) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityHint(_ hint: Text) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityHint(_ hint: LocalizedStringKey) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityValue(_ value: Text) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityValue(_ value: LocalizedStringKey) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityHidden(_ hidden: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityLabel(_ text: Text) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityLabel(_ key: LocalizedStringKey) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityLabel<S: StringProtocol>(_ string: S) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityLabel(_ text: Text, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityLabel(_ key: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityLabel<S: StringProtocol>(_ string: S, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityValue(_ text: Text) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityValue(_ key: LocalizedStringKey) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityValue<S: StringProtocol>(_ string: S) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityValue(_ text: Text, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityValue(_ key: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityValue<S: StringProtocol>(_ string: S, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityHint(_ text: Text) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityHint(_ key: LocalizedStringKey) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityHint<S: StringProtocol>(_ string: S) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityHint(_ text: Text, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityHint(_ key: LocalizedStringKey, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityHint<S: StringProtocol>(_ string: S, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityInputLabels(_ labels: [Text]) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityInputLabels(_ keys: [LocalizedStringKey]) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityInputLabels<S: StringProtocol>(_ strings: [S]) -> ModifiedContent<Content, Modifier> { return self }
   public func accessibilityIdentifier(_ identifier: String) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityAdjustableAction(_ handler: @escaping (AccessibilityAdjustmentDirection) -> Void)
-    -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityAction(_ actionKind: AccessibilityActionKind = .default, _ handler: @escaping () -> Void)
-    -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityHidden(_ hidden: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityHidden(_ hidden: Bool, isEnabled: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityRemoveTraits(_ traits: AccessibilityTraits) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilitySortPriority(_ priority: Double) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityRespondsToUserInteraction(_ respondsToUserInteraction: Bool = true) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityHeading(_ level: AccessibilityHeadingLevel) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityTextContentType(_ type: AccessibilityTextContentType) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityActivationPoint(_ point: CGPoint) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityActivationPoint(_ point: UnitPoint) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityAction(_ actionKind: AccessibilityActionKind = .default, _ handler: @escaping () -> Void) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityAction(named name: Text, _ handler: @escaping () -> Void) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityAction(named key: LocalizedStringKey, _ handler: @escaping () -> Void) -> ModifiedContent<Content, Modifier> { return self }
+  @_disfavoredOverload
+  public func accessibilityAction<S: StringProtocol>(named name: S, _ handler: @escaping () -> Void) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityAdjustableAction(_ handler: @escaping (AccessibilityAdjustmentDirection) -> Void) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibilityScrollAction(_ handler: @escaping (Edge) -> Void) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(label: Text) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(value: Text) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(hint: Text) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(hidden: Bool) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(identifier: String) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(addTraits traits: AccessibilityTraits) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(removeTraits traits: AccessibilityTraits) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(sortPriority: Double) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(inputLabels: [Text]) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(selectionIdentifier: AnyHashable) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(activationPoint: CGPoint) -> ModifiedContent<Content, Modifier> { return self }
+  public func accessibility(activationPoint: UnitPoint) -> ModifiedContent<Content, Modifier> { return self }
+}
+extension Text {
+  public func accessibilityLabel(_ label: Text) -> Text { return self }
+  public func accessibilityHeading(_ level: AccessibilityHeadingLevel) -> Text { return self }
+  public func accessibilityTextContentType(_ type: AccessibilityTextContentType) -> Text { return self }
+}
+public enum AccessibilityHeadingLevel: UInt, Hashable, Sendable { case unspecified, h1, h2, h3, h4, h5, h6 }
+public struct AccessibilityTextContentType: Hashable, Sendable {
+  let id: Int
+  public static let plain = AccessibilityTextContentType(id: 0)
+  public static let console = AccessibilityTextContentType(id: 1)
+  public static let fileSystem = AccessibilityTextContentType(id: 2)
+  public static let messaging = AccessibilityTextContentType(id: 3)
+  public static let narrative = AccessibilityTextContentType(id: 4)
+  public static let sourceCode = AccessibilityTextContentType(id: 5)
+  public static let spreadsheet = AccessibilityTextContentType(id: 6)
+  public static let wordProcessing = AccessibilityTextContentType(id: 7)
 }

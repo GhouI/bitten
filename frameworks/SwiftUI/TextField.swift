@@ -67,7 +67,7 @@ internal func _makeTextField<Label: View>(_ v: TextField<Label>, _ inputs: _View
     if !on { keep?() }
     editing(on)
   }
-  let node = _TextFieldNode(text: text, prompt: v.prompt, font: inputs.environment.font ?? .body,
+  let node = _TextFieldNode(text: text, prompt: v.prompt, font: inputs.environment._font,
                             focus: inputs.environment._focus, state: state, environment: inputs.environment)
   node.secure = v.secure
   node.isPlain = inputs.environment._fieldStyle == .plain

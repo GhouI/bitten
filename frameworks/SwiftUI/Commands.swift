@@ -132,7 +132,7 @@ public struct CommandGroupPlacement: Sendable {
 
 extension _ViewNode {
   /// The text in the tree, as a menu item shows it.
-  var menuTitle: String { return (self as? _TextNode)?.string ?? children.map { $0.menuTitle }.joined() }
+  var menuTitle: String { return (self as? _TextNode)?._words ?? children.map { $0.menuTitle }.joined() }
   /// The first symbol in the tree.
   var menuSymbol: String? {
     if let image = self as? _ImageNode { return (image.provider as? _NamedImageBox)?.name }

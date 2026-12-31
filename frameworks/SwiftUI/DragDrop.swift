@@ -307,6 +307,7 @@ extension _HostingViewBase {
     _ = item.setDataProvider(_DragItemData(provider), forTypes: types)
     let dragged = NSDraggingItem(pasteboardWriter: item)
     let f = source.frame
+    _drops.source.configuration = source.environment._dragConfiguration
     dragged.setDraggingFrame(f, contents: _picture(of: source))
     _ = beginDraggingSession(with: [dragged], event: event, source: _drops.source)
     return true
@@ -325,7 +326,54 @@ extension _HostingViewBase {
 }
 /// Lets what is dragged from SwiftUI views be copied or moved.
 final class _DragSource: NSObject, NSDraggingSource {
+  var configuration: DragConfiguration?
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-    return [.copy, .move, .generic]
+    guard let c = configuration else { return [.copy, .move, .generic] }
+    return context == .withinApplication ? c.inside.appKit : c.outside.appKit
   }
+}
+
+/// What the source of a drag lets be done with what is dragged.
+public struct DragConfiguration: Sendable {
+  struct Operations: Sendable {
+    let copy: Bool, move: Bool, delete: Bool
+    var appKit: NSDragOperation {
+      var o: NSDragOperation = []
+      if copy { o.formUnion([.copy, .generic]) }
+      if move { o.insert(.move) }
+      if delete { o.insert(.delete) }
+      return o
+    }
+  }
+  public struct OperationsWithinApp: Sendable {
+    let operations: Operations
+    public init(allowCopy: Bool = true, allowMove: Bool = false, allowDelete: Bool = false) {
+      operations = Operations(copy: allowCopy, move: allowMove, delete: allowDelete)
+    }
+  }
+  public struct OperationsOutsideApp: Sendable {
+    let operations: Operations
+    public init(allowCopy: Bool = true, allowMove: Bool = false, allowDelete: Bool = false) {
+      operations = Operations(copy: allowCopy, move: allowMove, delete: allowDelete)
+    }
+  }
+  let inside: Operations, outside: Operations
+  public init(allowMove: Bool = false, allowDelete: Bool = false) {
+    self.init(operationsWithinApp: .init(allowMove: allowMove, allowDelete: allowDelete),
+              operationsOutsideApp: .init(allowMove: allowMove, allowDelete: allowDelete))
+  }
+  public init(operationsWithinApp: OperationsWithinApp, operationsOutsideApp: OperationsOutsideApp) {
+    inside = operationsWithinApp.operations
+    outside = operationsOutsideApp.operations
+  }
+}
+struct _DragConfigurationKey: EnvironmentKey { static let defaultValue: DragConfiguration? = nil }
+extension EnvironmentValues {
+  internal var _dragConfiguration: DragConfiguration? {
+    get { return self[_DragConfigurationKey.self] }
+    set { self[_DragConfigurationKey.self] = newValue }
+  }
+}
+extension View {
+  public func dragConfiguration(_ configuration: DragConfiguration) -> some View { return environment(\._dragConfiguration, configuration) }
 }

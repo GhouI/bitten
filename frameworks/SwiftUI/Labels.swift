@@ -156,6 +156,9 @@ public struct GroupBox<Label: View, Content: View>: View {
                                    spacing: 4, environment: inputs.environment, children: children))
   }
 }
+extension GroupBox {
+  public init(label: Label, @ViewBuilder content: () -> Content) { self.init(content: content, label: { label }) }
+}
 extension GroupBox where Label == Text {
   public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
     self.init(content: content, label: { Text(titleKey) })
@@ -209,6 +212,41 @@ public struct ControlGroup<Content: View>: View {
     let v = view.value
     return _ViewOutputs(_StackNode(axis: .horizontal, alignment: .center, spacing: 2, environment: inputs.environment,
                                    children: _makeNodes(v.content, inputs: inputs.named("content"))))
+  }
+}
+/// A control group's controls with the label it has in a menu.
+public struct LabeledControlGroupContent<Content: View, Label: View>: View {
+  let content: Content, label: Label
+  public typealias Body = Never
+  public var body: Never { return fatalError("LabeledControlGroupContent has no body") }
+  nonisolated public static func _makeView(view: _GraphValue<LabeledControlGroupContent>, inputs: _ViewInputs) -> _ViewOutputs {
+    let v = view.value
+    return Content._makeView(view: _GraphValue({ v.content }), inputs: inputs)
+  }
+  nonisolated public static func _makeViewList(view: _GraphValue<LabeledControlGroupContent>, inputs: _ViewListInputs) -> _ViewListOutputs {
+    let v = view.value
+    return Content._makeViewList(view: _GraphValue({ v.content }), inputs: inputs)
+  }
+}
+extension ControlGroup {
+  public init<C: View, L: View>(@ViewBuilder content: () -> C, @ViewBuilder label: () -> L) where Content == LabeledControlGroupContent<C, L> {
+    self.content = LabeledControlGroupContent(content: content(), label: label())
+  }
+  public init<C: View>(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> C) where Content == LabeledControlGroupContent<C, Text> {
+    self.init(content: content, label: { Text(titleKey) })
+  }
+  @_disfavoredOverload
+  public init<C: View, S: StringProtocol>(_ title: S, @ViewBuilder content: () -> C) where Content == LabeledControlGroupContent<C, Text> {
+    self.init(content: content, label: { Text(title) })
+  }
+  public init<C: View>(_ titleKey: LocalizedStringKey, systemImage: String, @ViewBuilder content: () -> C)
+  where Content == LabeledControlGroupContent<C, SwiftUI.Label<Text, Image>> {
+    self.init(content: content, label: { SwiftUI.Label(titleKey, systemImage: systemImage) })
+  }
+  @_disfavoredOverload
+  public init<C: View, S: StringProtocol>(_ title: S, systemImage: String, @ViewBuilder content: () -> C)
+  where Content == LabeledControlGroupContent<C, SwiftUI.Label<Text, Image>> {
+    self.init(content: content, label: { SwiftUI.Label(title, systemImage: systemImage) })
   }
 }
 public protocol ControlGroupStyle {}

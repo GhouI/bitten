@@ -148,7 +148,7 @@ internal final class _ImageNode: _ViewNode {
     super.init(environment: environment)
   }
   var symbolSize: CGFloat {
-    let base = (environment.font ?? .body)._size * 1.15
+    let base = environment._font._size * 1.15
     switch environment.imageScale {
     case .small: return base * 0.8
     case .medium: return base

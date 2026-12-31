@@ -218,6 +218,11 @@ extension AttributeScopes {
     public let foregroundColor: ForegroundColorAttribute
     public let font: FontAttribute
     public let backgroundColor: BackgroundColorAttribute
+    public let strikethroughStyle: StrikethroughStyleAttribute
+    public let underlineStyle: UnderlineStyleAttribute
+    public let kern: KerningAttribute
+    public let tracking: TrackingAttribute
+    public let baselineOffset: BaselineOffsetAttribute
     public let foundation: AttributeScopes.FoundationAttributes
   }
   public var swiftUI: SwiftUIAttributes.Type { return SwiftUIAttributes.self }
@@ -275,11 +280,6 @@ extension RangeReplaceableCollection where Self: MutableCollection {
   public mutating func remove(atOffsets offsets: IndexSet) {
     for o in offsets.reversed() { remove(at: index(startIndex, offsetBy: o)) }
   }
-}
-
-extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
-  public func accessibilityHint<S: StringProtocol>(_ hint: S) -> ModifiedContent<Content, Modifier> { return self }
-  public func accessibilityValue<S: StringProtocol>(_ value: S) -> ModifiedContent<Content, Modifier> { return self }
 }
 
 extension View {

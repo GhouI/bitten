@@ -55,6 +55,11 @@ extension ForEach {
     return ForEach(data: data, id: { $0[keyPath: id] }, content: content)
   }
 }
+extension ForEach where ID == Data.Element.ID, Data.Element: Identifiable {
+  public static func create(_ data: Data, content: @escaping (Data.Element) -> Content) -> ForEach {
+    return ForEach(data: data, id: { $0.id }, content: content)
+  }
+}
 extension ForEach where Data == Range<Int>, ID == Int, Content: View {
   public init(_ data: Range<Int>, @ViewBuilder content: @escaping (Int) -> Content) {
     self.init(data: data, id: { $0 }, content: content)
@@ -65,9 +70,9 @@ extension ForEach where Data == Range<Int>, ID == Int, Content: View {
 public struct Group<Content> {
   public typealias Body = Never
   @usableFromInline internal var content: Content
-  @inlinable public init(@ViewBuilder content: () -> Content) { self.content = content() }
 }
 extension Group: View where Content: View {
+  @inlinable public init(@ViewBuilder content: () -> Content) { self.content = content() }
   public var body: Never { return fatalError("Group has no body") }
   nonisolated public static func _makeView(view: _GraphValue<Group>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value

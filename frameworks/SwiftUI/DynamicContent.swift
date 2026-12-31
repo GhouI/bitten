@@ -141,6 +141,7 @@ internal struct _RowTraits {
   var separatorColor: Color?
   var leading: [_SwipeActionsNode] = [], trailing: [_SwipeActionsNode] = []
   var link: _LinkNode?
+  var badge: Text?
   var isMoveDisabled = false, isDeleteDisabled = false, isPlaceholder = false
   /// The actions, each with the element it is about.
   var move: (action: (IndexSet, Int) -> Void, element: _Identity)?
@@ -170,6 +171,7 @@ internal struct _RowTraits {
         case ObjectIdentifier(IsMoveDisabledTraitKey.self): isMoveDisabled = isMoveDisabled || t.value as? Bool == true
         case ObjectIdentifier(IsDeleteDisabledTraitKey.self): isDeleteDisabled = isDeleteDisabled || t.value as? Bool == true
         case ObjectIdentifier(ListRowInsetsTraitKey.self): insets = insets ?? (t.value as? EdgeInsets)
+        case ObjectIdentifier(_BadgeTraitKey.self): badge = badge ?? (t.value as? Text)
         case ObjectIdentifier(ListRowBackgroundTraitKey.self): background = background ?? (t.value as? AnyView)
         case ObjectIdentifier(_ListRowSeparatorTraitKey.self):
           if let s = t.value as? _ListRowSeparator {

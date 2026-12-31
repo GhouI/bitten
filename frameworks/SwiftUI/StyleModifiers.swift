@@ -318,15 +318,6 @@ extension View {
   public func font(_ font: Font?) -> some View {
     return environment(\.font, font)
   }
-  public func fontWeight(_ weight: Font.Weight?) -> some View {
-    return transformEnvironment(\.font) { f in if let w = weight { f = (f ?? .body).weight(w) } }
-  }
-  public func bold(_ isActive: Bool = true) -> some View {
-    return fontWeight(isActive ? .bold : nil)
-  }
-  public func monospaced(_ isActive: Bool = true) -> some View {
-    return transformEnvironment(\.font) { f in if isActive { f = (f ?? .body).monospaced() } }
-  }
   public func colorScheme(_ colorScheme: ColorScheme) -> some View {
     return environment(\.colorScheme, colorScheme)
   }
@@ -360,6 +351,14 @@ extension View {
     return modifier(_BackgroundModifier(background: shape.fill(style, style: fillStyle), alignment: .center))
   }
   public func background<T: Shape>(in shape: T, fillStyle: FillStyle = FillStyle()) -> some View {
+    return modifier(_BackgroundModifier(background: shape.fill(BackgroundStyle(), style: fillStyle), alignment: .center))
+  }
+  @_disfavoredOverload
+  public func background<S: ShapeStyle, T: InsettableShape>(_ style: S, in shape: T, fillStyle: FillStyle = FillStyle()) -> some View {
+    return modifier(_BackgroundModifier(background: shape.fill(style, style: fillStyle), alignment: .center))
+  }
+  @_disfavoredOverload
+  public func background<T: InsettableShape>(in shape: T, fillStyle: FillStyle = FillStyle()) -> some View {
     return modifier(_BackgroundModifier(background: shape.fill(BackgroundStyle(), style: fillStyle), alignment: .center))
   }
   public func backgroundStyle<S: ShapeStyle>(_ style: S) -> some View {

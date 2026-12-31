@@ -13,7 +13,7 @@ public struct TextEditor: View {
   public var body: Never { return fatalError("TextEditor has no body") }
   nonisolated public static func _makeView(view: _GraphValue<TextEditor>, inputs: _ViewInputs) -> _ViewOutputs {
     let state = inputs.base.context.store(inputs.base.path + "#editor") { _TextFieldState() }
-    let node = _TextFieldNode(text: view.value.text, prompt: "", font: inputs.environment.font ?? .body,
+    let node = _TextFieldNode(text: view.value.text, prompt: "", font: inputs.environment._font,
                               focus: inputs.environment._focus, state: state, environment: inputs.environment)
     node.multiline = true
     return _ViewOutputs(node)

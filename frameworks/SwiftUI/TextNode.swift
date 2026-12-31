@@ -15,6 +15,8 @@ internal final class _TextNode: _ViewNode {
   /// Styled runs over the string (concatenated Text, Markdown, an
   /// AttributedString); nil for text in one style.
   var runs: [_TextRun]?
+  /// The text without the characters images stand on.
+  var _words: String { return runs?.contains { $0.image != nil } == true ? string.replacingOccurrences(of: "\u{FFFC}", with: "") : string }
   init(string: String, font: Font, paint: _Paint, environment: EnvironmentValues) {
     self.string = string
     self.font = font
@@ -59,6 +61,11 @@ internal final class _TextNode: _ViewNode {
       r.font = r.font._scaled(s)
       r.tracking *= s
       r.raised *= s
+      r.image = r.image.map { n in
+        var e = n.environment
+        e.font = r.font
+        return (n as? _ImageNode).map { _ImageNode(provider: $0.provider, paint: $0.paint, environment: e) } ?? n
+      }
       return r
     } }
     return t
@@ -70,7 +77,7 @@ internal final class _TextNode: _ViewNode {
   func width(of s: Substring) -> CGFloat {
     guard let runs else { return _TextRenderer.width(String(s), font: font) }
     var total: CGFloat = 0
-    for (part, run) in pieces(of: s, runs) { total += _TextRenderer.width(String(part), font: run.font, tracking: run.tracking) }
+    for (part, run) in pieces(of: s, runs) { total += run.width(part) }
     return total
   }
   /// A slice of the string cut where its runs change.
@@ -235,16 +242,21 @@ internal final class _TextNode: _ViewNode {
         // run by run, each in its own font, colour and lines
         let ascent = _TextRenderer.metrics(font).ascent
         for (part, run) in pieces(of: raw, runs) {
-          let w = _TextRenderer.width(String(part), font: run.font, tracking: run.tracking)
+          let w = run.width(part)
           let p = run.paint ?? paint
+          if let image = run.image {
+            // A symbol is centred on the capitals; a picture stands on the line.
+            let s = image.measure(.unspecified), isSymbol = (image as? _ImageNode)?.provider is _NamedImageBox
+            let top = isSymbol ? y + ascent - run.font._size * 0.36 - s.height / 2 : y + ascent - s.height
+            image.place(in: CGRect(_x: x, y: top - run.raised, width: s.width, height: s.height))
+            image.draw(context)
+            x += w
+            continue
+          }
           _TextRenderer.draw(String(part), font: run.font, paint: p, at: CGPoint(x: x, y: y - run.raised), lineHeight: lineHeight,
                              tracking: run.tracking, in: context)
-          if run.strikethrough {
-            p.fill(CGPathCreateWithRect(CGRect(_x: x, y: y + (ascent * 0.62).rounded(), width: w, height: 1), nil), in: context)
-          }
-          if run.underline {
-            p.fill(CGPathCreateWithRect(CGRect(_x: x, y: y + ascent + 1, width: w, height: 1), nil), in: context)
-          }
+          run.strikethrough?.draw(from: CGPoint(x: x, y: y + (ascent * 0.62).rounded() - run.raised), width: w, p, in: context)
+          run.underline?.draw(from: CGPoint(x: x, y: y + ascent + 1 - run.raised), width: w, p, in: context)
           x += w
         }
       } else {
@@ -266,12 +278,12 @@ internal enum _TextRenderer {
   }
   /// A font as the caches know it: its face and size (cheap to make and
   /// hash, unlike a string with the size printed in it).
-  struct FontKey: Hashable { let name: String; let size: CGFloat }
+  struct FontKey: Hashable { let name: String; let size: CGFloat; var stretch: CGFloat = 1 }
   struct WidthKey: Hashable { let font: FontKey; let text: String; var tracking: CGFloat = 0 }
   nonisolated(unsafe) static var fonts: [FontKey: CTFont] = [:]
   nonisolated(unsafe) static var widths: [WidthKey: CGFloat] = [:]
   nonisolated(unsafe) static var metricsCache: [FontKey: Metrics] = [:]
-  static func key(_ font: Font) -> FontKey { return FontKey(name: name(font), size: font._size) }
+  static func key(_ font: Font) -> FontKey { return FontKey(name: name(font), size: font._size, stretch: font.provider.stretch) }
 
   static func name(_ font: Font) -> String {
     let w = font.provider.weight.value
@@ -348,23 +360,48 @@ internal enum _TextRenderer {
   }
   static func width(_ s: String, font: Font, tracking: CGFloat = 0) -> CGFloat {
     if s.isEmpty { return 0 }
+    if !font.provider.caps.isEmpty { return smallCaps(s, font).reduce(0) { $0 + width($1.text, font: $1.font, tracking: tracking) } }
     let key = WidthKey(font: key(font), text: s, tracking: tracking)
     if let w = widths[key] { return w }
-    let w = CGFloat(CTLineGetTypographicBounds(line(s, font: font, color: nil, tracking: tracking), nil, nil, nil)).rounded(.up)
+    let w = (CGFloat(CTLineGetTypographicBounds(line(s, font: font, color: nil, tracking: tracking), nil, nil, nil)) * key.font.stretch).rounded(.up)
     if widths.count > 65536 { widths.removeAll() }
     widths[key] = w
     return w
+  }
+  /// The parts of `s` in a font with small capitals, each in the font it is
+  /// drawn with: capitals four fifths as large stand for them.
+  static func smallCaps(_ s: String, _ font: Font) -> [(text: String, font: Font)] {
+    let caps = font.provider.caps, full = font._withoutSmallCaps, small = full._scaled(0.8)
+    var out: [(text: String, font: Font)] = []
+    var wasSmall = false
+    for c in s {
+      let isSmall = (c.isLowercase && caps.contains(.lowercase)) || (c.isUppercase && caps.contains(.uppercase))
+      if out.isEmpty || isSmall != wasSmall { out.append(("", isSmall ? small : full)) }
+      wasSmall = isSmall
+      out[out.count - 1].text += isSmall ? c.uppercased() : String(c)
+    }
+    return out
   }
   /// Draws `s` with its top-left at `p` in a flipped context.
   static func draw(_ s: String, font: Font, paint: _Paint, at p: CGPoint, lineHeight: CGFloat, tracking: CGFloat = 0,
                    in context: CGContext) {
     guard !s.isEmpty, paint.a > 0 else { return }
+    if !font.provider.caps.isEmpty {
+      let ascent = metrics(font).ascent
+      var x = p.x
+      for part in smallCaps(s, font) {
+        draw(part.text, font: part.font, paint: paint, at: CGPoint(x: x, y: p.y + ascent - metrics(part.font).ascent), lineHeight: lineHeight,
+             tracking: tracking, in: context)
+        x += width(part.text, font: part.font, tracking: tracking)
+      }
+      return
+    }
     let color = CGColorCreateSRGB(paint.r, paint.g, paint.b, paint.a)
     let l = drawnLine(s, font: font, tracking: tracking)
     let m = metrics(font)
     CGContextSaveGState(context)
     CGContextSetFillColorWithColor(context, color)
-    CGContextSetTextMatrix(context, CGAffineTransformMake(1, 0, 0, -1, 0, 0))
+    CGContextSetTextMatrix(context, CGAffineTransformMake(font.provider.stretch, 0, 0, -1, 0, 0))
     CGContextSetTextPosition(context, p.x, p.y + m.ascent + m.leading / 2)
     CTLineDraw(l, context)
     CGContextRestoreGState(context)

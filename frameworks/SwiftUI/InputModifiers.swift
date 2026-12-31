@@ -1,14 +1,7 @@
-// Key presses, commands, hovering and the pointer.
+// Exit and move commands, tool tips, hovering and the pointer.
 
 import CoreGraphics
 
-public struct KeyPress: Sendable {
-  public enum Result: Sendable { case handled, ignored }
-  public enum Phases: Sendable { case down, `repeat`, up, all }
-  public let key: KeyEquivalent
-  public let characters: String
-  public let modifiers: EventModifiers
-}
 public enum MoveCommandDirection: Hashable, Sendable { case up, down, left, right }
 
 /// Keys the hosting view's focused tree did not use.
@@ -35,13 +28,6 @@ internal final class _KeyNode: _ViewNode {
 }
 
 extension View {
-  public func onKeyPress(_ key: KeyEquivalent, action: @escaping () -> KeyPress.Result) -> some View {
-    let want = key.character
-    return modifier(_KeyHandlerModifier { chars, code in
-      let c: Character? = code == 36 ? "\r" : code == 53 ? "\u{1B}" : chars.first
-      return c == want && action() == .handled
-    })
-  }
   public func onExitCommand(perform action: (() -> Void)?) -> some View {
     return modifier(_KeyHandlerModifier { _, code in
       guard code == 53, let a = action else { return false }

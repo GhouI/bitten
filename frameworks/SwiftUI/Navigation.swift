@@ -25,7 +25,12 @@ internal final class _NavigationModel {
   var path: Binding<[AnyHashable]> = .constant([])
   var builders: [ObjectIdentifier: (AnyHashable) -> AnyView] = [:]
   func push(_ value: AnyHashable) { path.wrappedValue.append(value) }
-  func pop() { if !path.wrappedValue.isEmpty { path.wrappedValue.removeLast() } }
+  func pop() {
+    guard let top = path.wrappedValue.last else { return }
+    path.wrappedValue.removeLast()
+    (top.base as? _ViewDestination)?.closed?()
+  }
+  func remove(_ id: UUID) { path.wrappedValue.removeAll { ($0.base as? _ViewDestination)?.id == id } }
   func register<D: Hashable>(_ type: D.Type, _ build: @escaping (D) -> AnyView) {
     builders[ObjectIdentifier(type)] = { v in (v.base as? D).map(build) ?? AnyView(EmptyView()) }
   }
@@ -37,8 +42,10 @@ internal final class _NavigationModel {
 
 /// A NavigationLink's own destination, pushed as a value.
 internal struct _ViewDestination: Hashable {
-  let id = UUID()
+  var id = UUID()
   let view: AnyView
+  /// Tells the link that went back is behind it.
+  var closed: (() -> Void)?
   static func == (a: _ViewDestination, b: _ViewDestination) -> Bool { return a.id == b.id }
   func hash(into h: inout Hasher) { h.combine(id) }
 }
@@ -121,6 +128,9 @@ public struct NavigationView<Content: View>: View {
 public struct NavigationLink<Label: View, Destination: View>: View {
   let label: Label
   let push: AnyHashable?
+  /// Whether the destination is shown, when the program keeps that itself.
+  var active: Binding<Bool>?
+  @State private var id = UUID()
   @Environment(\._navigationModel) private var model
   public init(@ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
     self.label = label()
@@ -131,9 +141,54 @@ public struct NavigationLink<Label: View, Destination: View>: View {
     push = AnyHashable(_ViewDestination(view: AnyView(destination)))
   }
   public var body: some View {
-    let follow = { if let p = push { model?.push(p) } }
+    let follow = {
+      if let a = active { a.wrappedValue = true } else if let p = push { model?.push(p) }
+    }
     Button(action: follow) { label }.buttonStyle(.plain)
       .modifier(_LinkModifier(value: push?.base is _ViewDestination ? nil : push, follow: follow))
+      .onChange(of: active?.wrappedValue ?? false, initial: true) { was, now in
+        guard let a = active, was != now || now else { return }
+        model?.remove(id)
+        guard now, var shown = push?.base as? _ViewDestination else { return }
+        shown.id = id
+        shown.closed = { a.wrappedValue = false }
+        model?.push(AnyHashable(shown))
+      }
+  }
+}
+extension NavigationLink {
+  /// A link whose destination is shown while `isActive` is true.
+  public init(destination: Destination, isActive: Binding<Bool>, @ViewBuilder label: () -> Label) {
+    self.init(destination: destination, label: label)
+    active = isActive
+  }
+  public init(isActive: Binding<Bool>, @ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
+    self.init(destination: destination(), isActive: isActive, label: label)
+  }
+  /// A link whose destination is shown while `selection` is `tag`.
+  public init<V: Hashable>(destination: Destination, tag: V, selection: Binding<V?>, @ViewBuilder label: () -> Label) {
+    self.init(destination: destination, isActive: Binding(get: { selection.wrappedValue == tag }, set: { on in
+      if on { selection.wrappedValue = tag } else if selection.wrappedValue == tag { selection.wrappedValue = nil }
+    }), label: label)
+  }
+  public init<V: Hashable>(tag: V, selection: Binding<V?>, @ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
+    self.init(destination: destination(), tag: tag, selection: selection, label: label)
+  }
+}
+extension NavigationLink where Label == Text {
+  public init(_ titleKey: LocalizedStringKey, destination: Destination, isActive: Binding<Bool>) {
+    self.init(destination: destination, isActive: isActive) { Text(titleKey) }
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol>(_ title: S, destination: Destination, isActive: Binding<Bool>) {
+    self.init(destination: destination, isActive: isActive) { Text(title) }
+  }
+  public init<V: Hashable>(_ titleKey: LocalizedStringKey, destination: Destination, tag: V, selection: Binding<V?>) {
+    self.init(destination: destination, tag: tag, selection: selection) { Text(titleKey) }
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, V: Hashable>(_ title: S, destination: Destination, tag: V, selection: Binding<V?>) {
+    self.init(destination: destination, tag: tag, selection: selection) { Text(title) }
   }
 }
 extension NavigationLink where Destination == Never {
@@ -383,8 +438,9 @@ public struct Gauge<Label: View, CurrentValueLabel: View, BoundsLabel: View, Mar
     }
   }
 }
-extension Gauge where CurrentValueLabel == EmptyView, BoundsLabel == EmptyView, MarkedValueLabels == EmptyView {
-  public init<V: BinaryFloatingPoint>(value: V, in bounds: ClosedRange<V> = 0...1, @ViewBuilder label: () -> Label) {
+extension Gauge {
+  public init<V: BinaryFloatingPoint>(value: V, in bounds: ClosedRange<V> = 0...1, @ViewBuilder label: () -> Label)
+  where CurrentValueLabel == EmptyView, BoundsLabel == EmptyView, MarkedValueLabels == EmptyView {
     fraction = Gauge._fraction(value, bounds)
     self.label = label()
     current = EmptyView()
@@ -392,9 +448,10 @@ extension Gauge where CurrentValueLabel == EmptyView, BoundsLabel == EmptyView, 
     maximum = EmptyView()
   }
 }
-extension Gauge where BoundsLabel == EmptyView, MarkedValueLabels == EmptyView {
+extension Gauge {
   public init<V: BinaryFloatingPoint>(value: V, in bounds: ClosedRange<V> = 0...1, @ViewBuilder label: () -> Label,
-                                      @ViewBuilder currentValueLabel: () -> CurrentValueLabel) {
+                                      @ViewBuilder currentValueLabel: () -> CurrentValueLabel)
+  where BoundsLabel == EmptyView, MarkedValueLabels == EmptyView {
     fraction = Gauge._fraction(value, bounds)
     self.label = label()
     current = currentValueLabel()
@@ -402,11 +459,12 @@ extension Gauge where BoundsLabel == EmptyView, MarkedValueLabels == EmptyView {
     maximum = EmptyView()
   }
 }
-extension Gauge where MarkedValueLabels == EmptyView {
+extension Gauge {
   public init<V: BinaryFloatingPoint>(value: V, in bounds: ClosedRange<V> = 0...1, @ViewBuilder label: () -> Label,
                                       @ViewBuilder currentValueLabel: () -> CurrentValueLabel,
                                       @ViewBuilder minimumValueLabel: () -> BoundsLabel,
-                                      @ViewBuilder maximumValueLabel: () -> BoundsLabel) {
+                                      @ViewBuilder maximumValueLabel: () -> BoundsLabel)
+  where MarkedValueLabels == EmptyView {
     fraction = Gauge._fraction(value, bounds)
     self.label = label()
     current = currentValueLabel()

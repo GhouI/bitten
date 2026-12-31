@@ -1100,6 +1100,10 @@ open class _HostingViewBase: NSView {
   override open var acceptsFirstResponder: Bool { return true }
   override open func keyDown(with event: NSEvent) {
     _KeyboardFocus.modifiers = event.modifierFlags
+    if _layout().keyPress(KeyPress(event), focused: _KeyboardFocus.field) {
+      _bn_repaintWhole()
+      return
+    }
     if _layout().key(event.characters ?? "", keyCode: event.keyCode) {
       _bn_repaintWhole()
       return
@@ -1107,6 +1111,9 @@ open class _HostingViewBase: NSView {
     // Not the tree's: on along the responder chain (to the window, which
     // offers it as a key equivalent: Escape to a .cancelAction button).
     super.keyDown(with: event)
+  }
+  override open func keyUp(with event: NSEvent) {
+    if !_layout().keyPress(KeyPress(event), focused: _KeyboardFocus.field) { super.keyUp(with: event) }
   }
 
   // The Edit menu's commands, for a text field being edited in the tree.

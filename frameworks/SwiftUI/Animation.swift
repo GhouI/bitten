@@ -143,6 +143,21 @@ public protocol Transition {}
 extension Transition {
   public func combined<T: Transition>(with other: T) -> some Transition { return _CombinedTransition(first: self, second: other) }
 }
+extension Transition {
+  public func animation(_ animation: Animation?) -> some Transition { return _AnimatedTransition(base: self, animation: animation) }
+}
+struct _AnimatedTransition<Base: Transition>: Transition {
+  let base: Base
+  let animation: Animation?
+}
+/// Moves the view away, towards an edge.
+public struct MoveTransition: Transition {
+  public var edge: Edge
+  public init(edge: Edge) { self.edge = edge }
+}
+extension Transition where Self == MoveTransition {
+  public static func move(edge: Edge) -> MoveTransition { return .init(edge: edge) }
+}
 public struct _CombinedTransition<A: Transition, B: Transition>: Transition {
   var first: A, second: B
 }

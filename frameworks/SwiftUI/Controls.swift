@@ -153,6 +153,7 @@ public struct Slider<Label: View, ValueLabel: View>: View {
   let fraction: Double
   let set: (Double) -> Void
   let editing: (Bool) -> Void
+  var label: Label?, minimum: ValueLabel?, maximum: ValueLabel?
   public typealias Body = Never
   public var body: Never { return fatalError("Slider has no body") }
   nonisolated public static func _makeView(view: _GraphValue<Slider>, inputs: _ViewInputs) -> _ViewOutputs {
@@ -166,7 +167,17 @@ public struct Slider<Label: View, ValueLabel: View>: View {
       if ended { v.editing(false) }
     }
     node.onTap = { [unowned node] p in v.set(Double(max(0, min(1, (p.x - node.frame._minX) / max(1, node.frame._width))))) }
-    return _ViewOutputs(node)
+    // The label is before the track, with the ends' labels at the ends.
+    var parts: [_ViewNode] = [node]
+    func add<V: View>(_ view: V?, _ name: String, first: Bool) {
+      guard let view, V.self != EmptyView.self else { return }
+      parts.insert(_makeNode(view, inputs: inputs.named(name)), at: first ? 0 : parts.count)
+    }
+    add(v.minimum, "minimum", first: true)
+    add(v.maximum, "maximum", first: false)
+    if !inputs.environment._labelsHidden { add(v.label, "label", first: true) }
+    if parts.count == 1 { return _ViewOutputs(node) }
+    return _ViewOutputs(_StackNode(axis: .horizontal, alignment: .center, spacing: 8, environment: inputs.environment, children: parts))
   }
 }
 extension Slider {
@@ -175,6 +186,17 @@ extension Slider {
                                       minimumValueLabel: ValueLabel, maximumValueLabel: ValueLabel,
                                       @ViewBuilder label: () -> Label) where V.Stride: BinaryFloatingPoint {
     self.init(value: value, in: bounds, step: step, onEditingChanged: onEditingChanged)
+    self.label = label()
+    minimum = minimumValueLabel
+    maximum = maximumValueLabel
+  }
+  public init<V: BinaryFloatingPoint>(value: Binding<V>, in bounds: ClosedRange<V> = 0...1, onEditingChanged: @escaping (Bool) -> Void = { _ in },
+                                      minimumValueLabel: ValueLabel, maximumValueLabel: ValueLabel,
+                                      @ViewBuilder label: () -> Label) where V.Stride: BinaryFloatingPoint {
+    self.init(value: value, in: bounds, step: 0, onEditingChanged: onEditingChanged)
+    self.label = label()
+    minimum = minimumValueLabel
+    maximum = maximumValueLabel
   }
   public init<V: BinaryFloatingPoint>(value: Binding<V>, in bounds: ClosedRange<V> = 0...1, step: V.Stride = 1,
                                       onEditingChanged: @escaping (Bool) -> Void = { _ in }) where V.Stride: BinaryFloatingPoint {
@@ -193,11 +215,13 @@ extension Slider where ValueLabel == EmptyView {
                                       onEditingChanged: @escaping (Bool) -> Void = { _ in },
                                       @ViewBuilder label: () -> Label) where V.Stride: BinaryFloatingPoint {
     self.init(value: value, in: bounds, step: step, onEditingChanged: onEditingChanged)
+    self.label = label()
   }
   public init<V: BinaryFloatingPoint>(value: Binding<V>, in bounds: ClosedRange<V> = 0...1,
                                       onEditingChanged: @escaping (Bool) -> Void = { _ in },
                                       @ViewBuilder label: () -> Label) where V.Stride: BinaryFloatingPoint {
     self.init(value: value, in: bounds, onEditingChanged: onEditingChanged)
+    self.label = label()
   }
   public init<V: BinaryFloatingPoint>(value: Binding<V>, in bounds: ClosedRange<V> = 0...1,
                                       onEditingChanged: @escaping (Bool) -> Void = { _ in }) where V.Stride: BinaryFloatingPoint {
@@ -205,6 +229,16 @@ extension Slider where ValueLabel == EmptyView {
     fraction = hi > lo ? (Double(value.wrappedValue) - lo) / (hi - lo) : 0
     set = { f in value.wrappedValue = V(lo + f * (hi - lo)) }
     editing = onEditingChanged
+  }
+}
+extension Slider where Label == EmptyView, ValueLabel == EmptyView {
+  public init<V: BinaryFloatingPoint>(value: Binding<V>, in bounds: ClosedRange<V> = 0...1,
+                                      onEditingChanged: @escaping (Bool) -> Void = { _ in }) where V.Stride: BinaryFloatingPoint {
+    self.init(value: value, in: bounds, onEditingChanged: onEditingChanged, label: { EmptyView() })
+  }
+  public init<V: BinaryFloatingPoint>(value: Binding<V>, in bounds: ClosedRange<V>, step: V.Stride = 1,
+                                      onEditingChanged: @escaping (Bool) -> Void = { _ in }) where V.Stride: BinaryFloatingPoint {
+    self.init(value: value, in: bounds, step: step, onEditingChanged: onEditingChanged, label: { EmptyView() })
   }
 }
 internal final class _SliderNode: _ControlNode {
@@ -249,6 +283,12 @@ public struct Stepper<Label: View>: View {
     return _ViewOutputs(_StackNode(axis: .horizontal, alignment: .center, spacing: 4, environment: inputs.environment,
                                    children: (inputs.environment._labelsHidden ? [] : [_makeNode(v.label, inputs: inputs.named("label"))]) +
                                              [button("−", v.decrement), button("+", v.increment)]))
+  }
+}
+extension Stepper {
+  public init(onIncrement: (() -> Void)?, onDecrement: (() -> Void)?, onEditingChanged: @escaping (Bool) -> Void = { _ in },
+              @ViewBuilder label: () -> Label) {
+    self.init(label: label, onIncrement: onIncrement, onDecrement: onDecrement, onEditingChanged: onEditingChanged)
   }
 }
 extension Stepper where Label == Text {

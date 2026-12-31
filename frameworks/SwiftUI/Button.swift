@@ -87,6 +87,8 @@ public struct ButtonRole: Equatable, Sendable {
   let id: Int
   public static let destructive = ButtonRole(id: 0)
   public static let cancel = ButtonRole(id: 1)
+  public static let confirm = ButtonRole(id: 2)
+  public static let close = ButtonRole(id: 3)
 }
 
 @MainActor @preconcurrency
@@ -272,7 +274,7 @@ internal final class _ButtonNode: _ViewNode {
   var title: String {
     var out = ""
     func walk(_ n: _ViewNode) {
-      if let t = n as? _TextNode { out += t.string; return }
+      if let t = n as? _TextNode { out += t._words; return }
       for c in n.children { walk(c) }
     }
     walk(self)
@@ -294,7 +296,9 @@ internal final class _ButtonNode: _ViewNode {
     let height = style.hasBezel ? nil : proposal.height.map { max(0, $0 - i.top - i.bottom) }
     let inner = ProposedViewSize(width: proposal.width.map { max(0, $0 - i.leading - i.trailing) }, height: height)
     let s = children[0].measure(inner)
-    return CGSize(width: s.width + i.leading + i.trailing, height: max(s.height + i.top + i.bottom, style.hasBezel ? 22 : 0))
+    let own = s.width + i.leading + i.trailing
+    let width = environment.buttonSizing == .flexible ? proposal.width.flatMap { $0.isFinite ? Swift.max(own, $0) : nil } ?? own : own
+    return CGSize(width: width, height: max(s.height + i.top + i.bottom, style.hasBezel ? 22 : 0))
   }
   private func labelFrame(in rect: CGRect) -> CGRect {
     let i = insets

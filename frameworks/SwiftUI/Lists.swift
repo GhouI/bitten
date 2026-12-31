@@ -324,6 +324,11 @@ internal func _makeList(_ selection: _ListSelection?, style given: _ListAppearan
     if let b = row.traits.background {
       row.background = _makeNode(b, inputs: inputs.named("row\(list.children.count)-background"))
     }
+    if kind == .row, let b = row.traits.badge {
+      var quiet = inputs.named("row\(list.children.count)-badge")
+      quiet.environment._foregroundStyle = AnyShapeStyle(HierarchicalShapeStyle.secondary)
+      row.badge = _makeNode(b, inputs: quiet)
+    }
     list.children.append(row)
   }
   for n in content(inside) { add(n, .row) }
@@ -649,6 +654,11 @@ internal final class _ListRowNode: _ViewNode {
   let isSelected: Bool
   unowned let list: _ListNode
   var background: _ViewNode?
+  /// Supplementary text at the row's end.
+  var badge: _ViewNode?
+  private var badgeSize: CGSize { return badge?.measure(.unspecified) ?? ._zero }
+  /// The room the badge takes from the content.
+  private var badgeRoom: CGFloat { return badge == nil ? 0 : badgeSize.width + 8 }
   var position = 0
   var hasSeparator = false, isStriped = false
   /// Being dragged to another place.
@@ -690,19 +700,21 @@ internal final class _ListRowNode: _ViewNode {
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
     if traits.isPlaceholder { return CGSize(width: proposal.width ?? 0, height: 0) }
     let i = insets
-    let s = content.measure(ProposedViewSize(width: proposal.width.map { max(0, $0 - i.leading - i.trailing) }, height: nil))
+    let s = content.measure(ProposedViewSize(width: proposal.width.map { max(0, $0 - i.leading - i.trailing - badgeRoom) }, height: nil))
     let least = kind == .row ? environment._minListRowHeight ?? list.style.minHeight : environment.defaultMinListHeaderHeight ?? 0
-    return CGSize(width: proposal.width ?? s.width + i.leading + i.trailing, height: max(least, s.height + i.top + i.bottom))
+    return CGSize(width: proposal.width ?? s.width + i.leading + i.trailing + badgeRoom, height: max(least, s.height + i.top + i.bottom))
   }
   override func place(in rect: CGRect) {
     frame = rect
     let i = insets, offset = list.state.swipe.flatMap { $0.row == key && canSwipe ? $0.offset : nil } ?? 0
-    let width = max(0, rect._width - i.leading - i.trailing - (expansion == nil ? 0 : 16))
+    let width = max(0, rect._width - i.leading - i.trailing - (expansion == nil ? 0 : 16) - badgeRoom)
     let s = content.measure(ProposedViewSize(width: width, height: nil))
     let space = rect._height - i.top - i.bottom
     content.place(in: CGRect(_x: rect._minX + i.leading + offset, y: rect._minY + i.top + max(0, (space - s.height) / 2),
                              width: min(s.width, width), height: s.height))
     background?.place(in: rect)
+    let b = badgeSize
+    badge?.place(in: CGRect(_x: rect._maxX - i.trailing - b.width + offset, y: rect._midY - b.height / 2, width: b.width, height: b.height))
     placeButtons(offset)
   }
   private func placeButtons(_ offset: CGFloat) {
@@ -780,10 +792,14 @@ internal final class _ListRowNode: _ViewNode {
       let shape = style.margin > 0 ? CGPathCreateWithRoundedRect(frame, 5, 5, nil) : CGPathCreateWithRect(frame, nil)
       color.resolve(in: environment).paint.fill(shape, in: context)
     }
-    if buttons.isEmpty { content.draw(context) } else {
+    if buttons.isEmpty {
+      content.draw(context)
+      badge?.draw(context)
+    } else {
       CGContextSaveGState(context)
       CGContextClipToRect(context, frame)
       content.draw(context)
+      badge?.draw(context)
       for b in buttons { b.draw(context) }
       CGContextRestoreGState(context)
     }

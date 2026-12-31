@@ -248,6 +248,11 @@ public struct Binding<Value> {
         base.set(whole, transaction: t)
       }), transaction: transaction)
   }
+  public func animation(_ animation: Animation? = .default) -> Binding<Value> {
+    var t = transaction
+    t.animation = animation
+    return self.transaction(t)
+  }
   public func transaction(_ transaction: Transaction) -> Binding<Value> {
     var b = self
     b.transaction = transaction
@@ -255,6 +260,39 @@ public struct Binding<Value> {
   }
 }
 extension Binding: DynamicProperty {}
+/// A binding to a collection is a collection of bindings to its elements.
+extension Binding: Sequence where Value: MutableCollection {
+  public typealias Element = Binding<Value.Element>
+  public typealias Iterator = IndexingIterator<Binding<Value>>
+  public typealias SubSequence = Slice<Binding<Value>>
+}
+extension Binding: Collection where Value: MutableCollection {
+  public typealias Index = Value.Index
+  public typealias Indices = Value.Indices
+  public var startIndex: Value.Index { return wrappedValue.startIndex }
+  public var endIndex: Value.Index { return wrappedValue.endIndex }
+  public var indices: Value.Indices { return wrappedValue.indices }
+  public func index(after i: Value.Index) -> Value.Index { return wrappedValue.index(after: i) }
+  public func formIndex(after i: inout Value.Index) { wrappedValue.formIndex(after: &i) }
+  public subscript(position: Value.Index) -> Binding<Value.Element> {
+    let base = location
+    return Binding<Value.Element>(location: FunctionalLocation(
+      get: { base.get()[position] },
+      set: { v, t in
+        var whole = base.get()
+        whole[position] = v
+        base.set(whole, transaction: t)
+      }), transaction: transaction)
+  }
+}
+extension Binding: BidirectionalCollection where Value: BidirectionalCollection, Value: MutableCollection {
+  public func index(before i: Value.Index) -> Value.Index { return wrappedValue.index(before: i) }
+  public func formIndex(before i: inout Value.Index) { wrappedValue.formIndex(before: &i) }
+}
+extension Binding: RandomAccessCollection where Value: MutableCollection, Value: RandomAccessCollection {}
+extension Binding: Identifiable where Value: Identifiable {
+  public var id: Value.ID { return wrappedValue.id }
+}
 
 @frozen @propertyWrapper
 public struct ObservedObject<ObjectType: ObservableObject>: DynamicProperty {

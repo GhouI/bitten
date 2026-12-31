@@ -186,6 +186,13 @@ final class AnyViewStorage<V: View>: AnyViewStorageBase {
 public protocol Scene {
   associatedtype Body: Scene
   @SceneBuilder @MainActor @preconcurrency var body: Self.Body { get }
+  nonisolated static func _makeScene(scene: _GraphValue<Self>, inputs: _SceneInputs) -> _SceneOutputs
+}
+/// (A scene here is read by the host that shows it: Host.swift.)
+public struct _SceneInputs {}
+public struct _SceneOutputs {}
+extension Scene {
+  nonisolated public static func _makeScene(scene: _GraphValue<Self>, inputs: _SceneInputs) -> _SceneOutputs { return _SceneOutputs() }
 }
 
 extension Never: Scene {}
@@ -227,10 +234,17 @@ extension App {
 
 // ---- DynamicProperty ---------------------------------------------------------------------
 
+/// Where SwiftUI keeps what it knows about a view's properties.
+public struct _DynamicPropertyBuffer {}
+
 public protocol DynamicProperty {
+  static func _makeProperty<V>(in buffer: inout _DynamicPropertyBuffer, container: _GraphValue<V>, fieldOffset: Int, inputs: inout _GraphInputs)
+  static var _propertyBehaviors: UInt32 { get }
   mutating func update()
 }
 extension DynamicProperty {
+  public static func _makeProperty<V>(in buffer: inout _DynamicPropertyBuffer, container: _GraphValue<V>, fieldOffset: Int, inputs: inout _GraphInputs) {}
+  public static var _propertyBehaviors: UInt32 { return 0 }
   public mutating func update() {}
 }
 

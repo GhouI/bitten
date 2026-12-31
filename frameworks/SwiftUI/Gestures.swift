@@ -79,6 +79,8 @@ public struct DragGesture: Gesture {
   public init<C: CoordinateSpaceProtocol>(minimumDistance: CGFloat = 10, coordinateSpace: C) {
     self.minimumDistance = minimumDistance
   }
+  @_disfavoredOverload
+  public init(minimumDistance: CGFloat = 10, coordinateSpace: CoordinateSpace) { self.minimumDistance = minimumDistance }
   public typealias Body = Never
 }
 

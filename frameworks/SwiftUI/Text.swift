@@ -26,12 +26,11 @@ final class _LocalizedTextStorage: AnyTextStorage, @unchecked Sendable {
     self.table = table
     self.bundle = bundle
   }
+  private var translation: String { return (bundle ?? Bundle.main).localizedString(forKey: key.key, value: key.key, table: table) }
   /// The localized text before Markdown is read.
-  var source: String {
-    let b = bundle ?? Bundle.main
-    let fmt = b.localizedString(forKey: key.key, value: key.key, table: table)
-    return key.format(fmt)
-  }
+  var source: String { return key.format(translation) }
+  /// Its parts, when texts are among its values.
+  var pieces: [LocalizedStringKey.FormatArgument.Content] { return key.pieces(translation) }
   /// Its inline Markdown, as SwiftUI reads a string key's ("**bold**",
   /// "`code`", links): only a key without interpolated values, so a value
   /// shown in it (a file name like "__init__.py") stays as it is.
@@ -72,23 +71,35 @@ enum _TextMarkdown {
     return m
   }
 }
+/// An image among a text's characters.
+final class _ImageTextStorage: AnyTextStorage, @unchecked Sendable {
+  let image: Image
+  init(_ image: Image) { self.image = image }
+  override func isEqual(to other: AnyTextStorage) -> Bool { return (other as? _ImageTextStorage)?.image == image }
+}
 /// One styled stretch of a text's characters.
 internal struct _TextRun {
   var count: Int
   var font: Font
   var paint: _Paint?
-  var strikethrough = false
-  var underline = false
+  var strikethrough: _TextLine?
+  var underline: _TextLine?
+  /// The image drawn for the run's one character.
+  var image: _ViewNode?
   /// Points added after each character, and what the characters are raised by.
   var tracking: CGFloat = 0
   var raised: CGFloat = 0
 }
 @usableFromInline
 internal class AnyTextModifier: @unchecked Sendable {}
-/// Strikethrough or underline.
+/// Strikethrough or underline, or nil for none.
 internal final class _TextDecorationModifier: AnyTextModifier, @unchecked Sendable {
   let underline: Bool
-  init(underline: Bool) { self.underline = underline }
+  let line: Text.LineStyle?
+  init(underline: Bool, line: Text.LineStyle?) {
+    self.underline = underline
+    self.line = line
+  }
 }
 /// A foreground style that is not a plain colour (`.secondary`, a gradient
 /// as its colour...): resolved where the text is, against its environment.
@@ -149,6 +160,7 @@ public struct Text: Equatable, Sendable {
   public init(_ key: LocalizedStringKey, tableName: String? = nil, bundle: Bundle? = nil, comment: StaticString? = nil) {
     storage = .anyTextStorage(_LocalizedTextStorage(key, table: tableName, bundle: bundle))
   }
+  public init(_ image: Image) { storage = .anyTextStorage(_ImageTextStorage(image)) }
   public init(_ date: Date, style: DateStyle) { storage = .verbatim(style.format(date)) }
   /// The attributed string's text, its runs styled (bold, italic, code,
   /// strikethrough, links in the accent colour).
@@ -200,10 +212,16 @@ public struct Text: Equatable, Sendable {
   public func tracking(_ tracking: CGFloat) -> Text { return adding(.tracking(tracking)) }
   public func baselineOffset(_ offset: CGFloat) -> Text { return adding(.baseline(offset)) }
   public func underline(_ isActive: Bool = true, color: Color? = nil) -> Text {
-    return isActive ? adding(.anyTextModifier(_TextDecorationModifier(underline: true))) : self
+    return underline(isActive, pattern: .solid, color: color)
   }
   public func strikethrough(_ isActive: Bool = true, color: Color? = nil) -> Text {
-    return isActive ? adding(.anyTextModifier(_TextDecorationModifier(underline: false))) : self
+    return strikethrough(isActive, pattern: .solid, color: color)
+  }
+  public func underline(_ isActive: Bool = true, pattern: LineStyle.Pattern, color: Color? = nil) -> Text {
+    return adding(.anyTextModifier(_TextDecorationModifier(underline: true, line: isActive ? LineStyle(pattern: pattern, color: color) : nil)))
+  }
+  public func strikethrough(_ isActive: Bool = true, pattern: LineStyle.Pattern, color: Color? = nil) -> Text {
+    return adding(.anyTextModifier(_TextDecorationModifier(underline: false, line: isActive ? LineStyle(pattern: pattern, color: color) : nil)))
   }
   public func textCase(_ c: Case?) -> Text {
     switch c {
@@ -241,7 +259,7 @@ public struct Text: Equatable, Sendable {
       var style = base
       for m in t.modifiers {
         switch m {
-        case .font(let f?): style.font = f
+        case .font(let f?): style.font = f._changed(environment._fontChanges)
         case .weight(let w?): style.font = style.font.weight(w)
         case .italic: style.font = style.font.italic()
         case .color(let c?): style.paint = c.resolve(in: environment).paint
@@ -249,7 +267,7 @@ public struct Text: Equatable, Sendable {
         case .baseline(let x): style.raised = x
         case .anyTextModifier(let m as _TextStyleModifier): style.paint = m.style._paint(in: environment)
         case .anyTextModifier(let d as _TextDecorationModifier):
-          if d.underline { style.underline = true } else { style.strikethrough = true }
+          if d.underline { style.underline = d.line?._line(in: environment) } else { style.strikethrough = d.line?._line(in: environment) }
         default: break
         }
       }
@@ -259,7 +277,24 @@ public struct Text: Equatable, Sendable {
         collect(c.first, style)
         collect(c.second, style)
       case .anyTextStorage(let l as _LocalizedTextStorage):
-        if let m = l.markdown { attributed(m, style) } else { parts.append((l.source, style)) }
+        if let m = l.markdown {
+          attributed(m, style)
+        } else if l.key.hasTexts {
+          rich = true
+          for piece in l.pieces {
+            switch piece {
+            case .string(let s): parts.append((s, style))
+            case .text(let t): collect(t, style)
+            }
+          }
+        } else { parts.append((l.source, style)) }
+      case .anyTextStorage(let i as _ImageTextStorage):
+        rich = true
+        var e = environment
+        e.font = style.font
+        e._fontChanges = _FontChanges()
+        style.image = _ImageNode(provider: i.image.provider, paint: style.paint ?? ForegroundStyle()._paint(in: environment), environment: e)
+        parts.append(("\u{FFFC}", style))
       case .anyTextStorage(let a as _AttributedTextStorage): attributed(a.content, style)
       case .anyTextStorage(let other): parts.append((other.resolve(), style))
       }
@@ -272,17 +307,23 @@ public struct Text: Equatable, Sendable {
           if i.contains(.stronglyEmphasized) { r.font = r.font.weight(.bold) }
           if i.contains(.emphasized) { r.font = r.font.italic() }
           if i.contains(.code) { r.font = r.font.monospaced() }
-          if i.contains(.strikethrough) { r.strikethrough = true }
+          if i.contains(.strikethrough) { r.strikethrough = Text.LineStyle.single._line(in: environment) }
         }
         if run.link != nil { r.paint = Color.accentColor.resolve(in: environment).paint }
-        if let f = run[AttributeScopes.SwiftUIAttributes.FontAttribute.self] { r.font = f }
+        if let f = run[AttributeScopes.SwiftUIAttributes.FontAttribute.self] { r.font = f._changed(environment._fontChanges) }
+        if let l = run[AttributeScopes.SwiftUIAttributes.UnderlineStyleAttribute.self] { r.underline = l._line(in: environment) }
+        if let l = run[AttributeScopes.SwiftUIAttributes.StrikethroughStyleAttribute.self] { r.strikethrough = l._line(in: environment) }
+        if let k = run[AttributeScopes.SwiftUIAttributes.KerningAttribute.self] { r.tracking = k }
+        if let k = run[AttributeScopes.SwiftUIAttributes.TrackingAttribute.self] { r.tracking = k }
+        if let k = run[AttributeScopes.SwiftUIAttributes.BaselineOffsetAttribute.self] { r.raised = k }
         if let c = run[AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] { r.paint = c.resolve(in: environment).paint }
         parts.append((String(a[run.range].characters), r))
       }
     }
-    collect(self, _TextRun(count: 0, font: environment.font ?? .body, paint: nil, tracking: environment._tracking))
+    collect(self, _TextRun(count: 0, font: environment._font, paint: nil, strikethrough: environment._strikethrough?._line(in: environment),
+                           underline: environment._underline?._line(in: environment), tracking: environment._tracking))
     let styled = parts.filter { !$0.0.isEmpty }
-    let decorated = styled.contains { $0.1.strikethrough || $0.1.underline || $0.1.tracking != 0 || $0.1.raised != 0 }
+    let decorated = styled.contains { $0.1.strikethrough != nil || $0.1.underline != nil || $0.1.tracking != 0 || $0.1.raised != 0 }
     let string = styled.count == 1 ? styled[0].0 : styled.map { $0.0 }.joined()
     // one style throughout: the plain path
     if styled.count <= 1 && !rich && !decorated { return (string, nil) }
@@ -291,11 +332,11 @@ public struct Text: Equatable, Sendable {
 
   /// The font and colour this text draws with in `environment`.
   internal func _attributes(in environment: EnvironmentValues) -> (Font, _Paint?) {
-    var font = environment.font ?? .body
+    var font = environment._font
     var paint: _Paint? = nil
     for m in modifiers {
       switch m {
-      case .font(let f?): font = f
+      case .font(let f?): font = f._changed(environment._fontChanges)
       case .weight(let w?): font = font.weight(w)
       case .italic: font = font.italic()
       case .color(let c?): paint = c.resolve(in: environment).paint
@@ -367,14 +408,32 @@ extension Double: SwiftUI._FormatSpecifiable {}
 public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation, Sendable {
   @usableFromInline internal var key: String
   @usableFromInline internal var hasFormatting: Bool = false
-  @usableFromInline internal var arguments: [String] = []
+  @usableFromInline internal var arguments: [FormatArgument] = []
+
+  /// A value in the string: its text, or a Text keeping its styles.
+  public struct FormatArgument: Equatable, Sendable {
+    enum Content: Equatable, Sendable {
+      case string(String)
+      case text(Text)
+      var string: String {
+        switch self {
+        case .string(let s): return s
+        case .text(let t): return t._string
+        }
+      }
+    }
+    let content: Content
+    init(_ s: String) { content = .string(s) }
+    init(_ t: Text) { content = .text(t) }
+  }
+  var hasTexts: Bool { return arguments.contains { if case .text = $0.content { return true } else { return false } } }
 
   public init(_ value: String) { key = value }
   public init(stringLiteral value: String) { key = value }
 
   public struct StringInterpolation: StringInterpolationProtocol {
     var key: String
-    var arguments: [String]
+    var arguments: [FormatArgument]
     public init(literalCapacity: Int, interpolationCount: Int) {
       key = ""
       arguments = []
@@ -382,30 +441,30 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation, S
     public mutating func appendLiteral(_ literal: String) { key += literal.replacingOccurrences(of: "%", with: "%%") }
     public mutating func appendInterpolation(_ string: String) {
       key += "%@"
-      arguments.append(string)
+      arguments.append(FormatArgument(string))
     }
     public mutating func appendInterpolation<T>(_ value: T) where T: _FormatSpecifiable {
       key += value._specifier
-      arguments.append("\(value)")
+      arguments.append(FormatArgument("\(value)"))
     }
     public mutating func appendInterpolation<T>(_ value: T, specifier: String) where T: _FormatSpecifiable {
       key += "%@"
-      arguments.append(String(format: specifier, value._arg))
+      arguments.append(FormatArgument(String(format: specifier, value._arg)))
     }
     /// An object, as its formatter writes it.
     public mutating func appendInterpolation<Subject: NSObject>(_ subject: Subject, formatter: Formatter? = nil) {
       key += "%@"
-      arguments.append(formatter?.string(for: subject) ?? subject.description)
+      arguments.append(FormatArgument(formatter?.string(for: subject) ?? subject.description))
     }
     public mutating func appendInterpolation<Subject: ReferenceConvertible>(_ subject: Subject, formatter: Formatter? = nil) {
       key += "%@"
-      arguments.append(formatter?.string(for: subject._bridgeToObjectiveC()) ?? subject.description)
+      arguments.append(FormatArgument(formatter?.string(for: subject._bridgeToObjectiveC()) ?? subject.description))
     }
     public mutating func appendInterpolation(_ text: Text) {
       key += "%@"
-      arguments.append(text._string)
+      arguments.append(FormatArgument(text))
     }
-    public mutating func appendInterpolation(_ image: Image) {}
+    public mutating func appendInterpolation(_ image: Image) { appendInterpolation(Text(image)) }
   }
   public init(stringInterpolation: StringInterpolation) {
     key = stringInterpolation.key
@@ -418,6 +477,10 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation, S
   /// "%2$@ %1$lld": each takes the value it names.)
   internal func format(_ fmt: String) -> String {
     guard hasFormatting else { return fmt }
+    return pieces(fmt).map { $0.string }.joined()
+  }
+  internal func pieces(_ fmt: String) -> [FormatArgument.Content] {
+    var all: [FormatArgument.Content] = []
     var out = ""
     var next = 0
     var it = fmt.makeIterator()
@@ -444,9 +507,13 @@ public struct LocalizedStringKey: Equatable, ExpressibleByStringInterpolation, S
       } else {
         next += 1
       }
-      if index < arguments.count { out += arguments[index] }
+      guard index < arguments.count else { continue }
+      if case .string(let s) = arguments[index].content { out += s } else {
+        all += [.string(out), arguments[index].content]
+        out = ""
+      }
     }
-    return out
+    return all + [.string(out)]
   }
 }
 

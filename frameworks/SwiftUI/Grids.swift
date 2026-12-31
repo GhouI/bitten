@@ -73,63 +73,121 @@ public struct LazyVGrid<Content: View>: View {
   public var body: Never { return fatalError("LazyVGrid has no body") }
   nonisolated public static func _makeView(view: _GraphValue<LazyVGrid>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
-    return _ViewOutputs(_GridNode(columns: v.columns, spacing: v.spacing ?? 8, environment: inputs.environment,
-                                  children: _makeNodes(v.content, inputs: inputs.named("content"))))
+    return _ViewOutputs(_GridNode(axis: .vertical, items: v.columns, alignment: Alignment(horizontal: v.alignment, vertical: .center),
+                                  spacing: v.spacing ?? 8, environment: inputs.environment, children: _makeNodes(v.content, inputs: inputs.named("content"))))
+  }
+}
+/// Fills columns from top to bottom, as many as its content needs.
+public struct LazyHGrid<Content: View>: View {
+  let rows: [GridItem], alignment: VerticalAlignment, spacing: CGFloat?, content: Content
+  public init(rows: [GridItem], alignment: VerticalAlignment = .center, spacing: CGFloat? = nil,
+              pinnedViews: PinnedScrollableViews = .init(), @ViewBuilder content: () -> Content) {
+    self.rows = rows
+    self.alignment = alignment
+    self.spacing = spacing
+    self.content = content()
+  }
+  public typealias Body = Never
+  public var body: Never { return fatalError("LazyHGrid has no body") }
+  nonisolated public static func _makeView(view: _GraphValue<LazyHGrid>, inputs: _ViewInputs) -> _ViewOutputs {
+    let v = view.value
+    return _ViewOutputs(_GridNode(axis: .horizontal, items: v.rows, alignment: Alignment(horizontal: .center, vertical: v.alignment),
+                                  spacing: v.spacing ?? 8, environment: inputs.environment, children: _makeNodes(v.content, inputs: inputs.named("content"))))
   }
 }
 
-/// Cells in rows of a column count (from the grid items; adaptive items
-/// fit as many as the width allows), each column an equal share.
+/// Cells in tracks (a vertical grid's columns, a horizontal one's rows)
+/// sized as the grid items say, in lines as thick as their largest cell.
 internal final class _GridNode: _ViewNode {
-  let columns: [GridItem]
+  struct Track { var start: CGFloat, size: CGFloat, alignment: Alignment }
+  let axis: Axis
+  let items: [GridItem]
+  let alignment: Alignment
   let spacing: CGFloat
-  init(columns: [GridItem], spacing: CGFloat, environment: EnvironmentValues, children: [_ViewNode]) {
-    self.columns = columns
+  init(axis: Axis, items: [GridItem], alignment: Alignment, spacing: CGFloat, environment: EnvironmentValues, children: [_ViewNode]) {
+    self.axis = axis
+    self.items = items.isEmpty ? [GridItem()] : items
+    self.alignment = alignment
     self.spacing = spacing
     super.init(environment: environment, children: children)
   }
-  func columnCount(_ width: CGFloat?) -> Int {
-    if columns.count == 1, case .adaptive(let minimum, _) = columns[0].size, let w = width {
-      return max(1, Int((w + spacing) / (minimum + spacing)))
-    }
-    return max(1, columns.count)
+  // Along the lines' length, and across them.
+  private func across(_ s: CGSize) -> CGFloat { return axis == .vertical ? s.width : s.height }
+  private func along(_ s: CGSize) -> CGFloat { return axis == .vertical ? s.height : s.width }
+  private func size(across a: CGFloat, along b: CGFloat) -> CGSize {
+    return axis == .vertical ? CGSize(width: a, height: b) : CGSize(width: b, height: a)
   }
-  func layout(_ width: CGFloat?) -> (cols: Int, colWidth: CGFloat?, rows: [CGFloat]) {
-    let n = columnCount(width)
-    let cw = width.map { max(0, ($0 - spacing * CGFloat(n - 1)) / CGFloat(n)) }
-    var rows: [CGFloat] = []
-    var i = 0
-    while i < children.count {
-      var h: CGFloat = 0
-      for c in children[i..<min(i + n, children.count)] {
-        h = max(h, c.measure(ProposedViewSize(width: cw, height: nil)).height)
+  private func measure(_ c: _ViewNode, in track: CGFloat) -> CGSize {
+    return c.measure(axis == .vertical ? ProposedViewSize(width: track, height: nil) : ProposedViewSize(width: nil, height: track))
+  }
+  /// The room is shared out in the items' order: fixed ones and the spaces
+  /// first, then each of the others takes its share of what is left, within
+  /// its limits.
+  func tracks(_ room: CGFloat?) -> [Track] {
+    func gap(_ i: Int) -> CGFloat { return items[i].spacing ?? 8 }
+    var left: CGFloat = 0
+    if let room {
+      left = room - items.indices.dropLast().reduce(0) { $0 + gap($1) }
+      for case .fixed(let w) in items.map({ $0.size }) { left -= w }
+    }
+    // Without a size to fill, a track is as wide as the widest cell.
+    let ideal = room == nil ? children.reduce(0) { Swift.max($0, across($1.measure(.unspecified))) } : 0
+    var sharing = items.filter { if case .fixed = $0.size { return false } else { return true } }.count
+    var out: [Track] = []
+    var at: CGFloat = 0
+    for (i, item) in items.enumerated() {
+      let share = room == nil ? ideal : Swift.max(0, left / CGFloat(Swift.max(1, sharing)))
+      let alignment = item.alignment ?? .center
+      var sizes: [CGFloat]
+      switch item.size {
+      case .fixed(let w): sizes = [w]
+      case .flexible(let least, let most): sizes = [Swift.min(most, Swift.max(least, share))]
+      case .adaptive(let least, let most):
+        let n = Swift.max(1, ((share + gap(i)) / Swift.max(1, least + gap(i))).rounded(.down))
+        sizes = Array(repeating: Swift.min(most, Swift.max(least, (share - gap(i) * (n - 1)) / n)), count: Int(n))
       }
-      rows.append(h)
-      i += n
+      if case .fixed = item.size {} else {
+        left -= sizes.reduce(0, +) + gap(i) * CGFloat(sizes.count - 1)
+        sharing -= 1
+      }
+      for w in sizes {
+        out.append(Track(start: at, size: w, alignment: alignment))
+        at += w + gap(i)
+      }
     }
-    return (n, cw, rows)
+    return out
   }
+  /// Each line's thickness.
+  private func lines(_ tracks: [Track]) -> [CGFloat] {
+    return stride(from: 0, to: children.count, by: tracks.count).map { first in
+      children[first..<Swift.min(first + tracks.count, children.count)].enumerated().reduce(0) {
+        Swift.max($0, along(measure($1.element, in: tracks[$1.offset].size)))
+      }
+    }
+  }
+  private func length(_ tracks: [Track]) -> CGFloat { return tracks.last.map { $0.start + $0.size } ?? 0 }
   override func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize {
-    let l = layout(proposal.width)
-    let h = l.rows.reduce(0, +) + spacing * CGFloat(max(0, l.rows.count - 1))
-    let w = proposal.width ?? CGFloat(l.cols) * (children.first?.measure(.unspecified).width ?? 0)
-    return CGSize(width: w, height: h)
+    let room = axis == .vertical ? proposal.width : proposal.height
+    let t = tracks(room.flatMap { $0.isFinite ? $0 : nil }), l = lines(t)
+    return size(across: Swift.max(length(t), room.flatMap { $0.isFinite ? $0 : nil } ?? 0),
+                along: l.reduce(0, +) + spacing * CGFloat(Swift.max(0, l.count - 1)))
   }
   override func place(in rect: CGRect) {
     frame = rect
-    let l = layout(rect._width)
-    let cw = l.colWidth ?? 0
-    var y = rect._minY
-    for (r, h) in l.rows.enumerated() {
-      for c in 0..<l.cols {
-        let i = r * l.cols + c
-        guard i < children.count else { break }
-        let x = rect._minX + CGFloat(c) * (cw + spacing)
-        let cell = CGRect(_x: x, y: y, width: cw, height: h)
-        let s = children[i].measure(ProposedViewSize(cell.size))
-        children[i].place(in: CGRect(origin: Alignment.center.origin(of: s, in: cell), size: s))
+    let t = tracks(across(rect.size)), l = lines(t)
+    let all = size(across: length(t), along: l.reduce(0, +) + spacing * CGFloat(Swift.max(0, l.count - 1)))
+    // (The tracks lie in the grid's width as its alignment says.)
+    let o = alignment.origin(of: all, in: rect)
+    var at: CGFloat = axis == .vertical ? rect._minY : rect._minX
+    for (n, thick) in l.enumerated() {
+      for (k, track) in t.enumerated() where n * t.count + k < children.count {
+        let c = children[n * t.count + k]
+        let cell = CGRect(origin: axis == .vertical ? CGPoint(x: o.x + track.start, y: at) : CGPoint(x: at, y: o.y + track.start),
+                          size: size(across: track.size, along: thick))
+        let s = measure(c, in: track.size)
+        c.place(in: CGRect(origin: track.alignment.origin(of: s, in: cell), size: s))
       }
-      y += h + spacing
+      at += thick + spacing
     }
   }
 }
