@@ -31,11 +31,6 @@ extern NSString *const AVPlayerItemFailedToPlayToEndTimeErrorKey,
     *const AVSampleBufferDisplayLayerFailedToDecodeNotificationErrorKey;
 enum { AVErrorUnknown = -11800, AVErrorDecodeFailed = -11821, AVErrorFileFormatNotRecognized = -11828, AVErrorDecoderNotFound = -11833 };
 
-typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
-    AVKeyValueStatusUnknown, AVKeyValueStatusLoading, AVKeyValueStatusLoaded, AVKeyValueStatusFailed,
-    AVKeyValueStatusCancelled,
-};
-
 @interface NSValue (AVFoundation)
 + (NSValue *)valueWithCMTime:(CMTime)time;
 + (NSValue *)valueWithCMTimeRange:(CMTimeRange)range;
@@ -44,12 +39,13 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 @end
 
 @class AVAssetTrack;
-@interface AVAsset : NSObject <NSCopying>
+@interface AVAsset : NSObject <NSCopying, AVAsynchronousKeyValueLoading>
 + (instancetype)assetWithURL:(NSURL *)URL;
 @property (readonly) CMTime duration;
 @property (readonly) float preferredRate, preferredVolume;
 @property (readonly) CGAffineTransform preferredTransform;
 @property (readonly) NSArray<AVAssetTrack *> *tracks;
+@property (readonly) NSArray<AVMediaCharacteristic> *availableMediaCharacteristicsWithMediaSelectionOptions;
 @property (readonly) NSArray *metadata, *commonMetadata, *availableMetadataFormats, *availableChapterLocales;
 @property (readonly, getter=isPlayable) BOOL playable;
 @property (readonly, getter=isExportable) BOOL exportable;
@@ -61,10 +57,12 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 - (nullable AVAssetTrack *)trackWithTrackID:(int32_t)trackID;
 - (NSArray<AVAssetTrack *> *)tracksWithMediaType:(AVMediaType)mediaType;
 - (NSArray<AVAssetTrack *> *)tracksWithMediaCharacteristic:(NSString *)characteristic;
-- (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError *_Nullable *_Nullable)error;
-- (void)loadValuesAsynchronouslyForKeys:(NSArray<NSString *> *)keys
-                      completionHandler:(nullable void (^)(void))handler;
 - (void)cancelLoading;
+- (void)loadTrackWithTrackID:(int32_t)trackID completionHandler:(void (^)(AVAssetTrack *_Nullable track, NSError *_Nullable error))handler;
+- (void)loadTracksWithMediaType:(AVMediaType)mediaType
+              completionHandler:(void (^)(NSArray<AVAssetTrack *> *_Nullable tracks, NSError *_Nullable error))handler;
+- (void)loadTracksWithMediaCharacteristic:(NSString *)characteristic
+                        completionHandler:(void (^)(NSArray<AVAssetTrack *> *_Nullable tracks, NSError *_Nullable error))handler;
 @end
 @interface AVURLAsset : AVAsset
 + (instancetype)URLAssetWithURL:(NSURL *)URL options:(nullable NSDictionary<NSString *, id> *)options;
@@ -94,6 +92,7 @@ typedef NS_ENUM(NSInteger, AVPlayerItemStatus) {
 @property (readonly) AVAsset *asset;
 @property (readonly) NSArray *tracks;
 @property (readonly) CMTime duration;
+@property CMTime forwardPlaybackEndTime, reversePlaybackEndTime;
 @property (readonly) CGSize presentationSize;
 @property (readonly) NSArray<NSValue *> *loadedTimeRanges, *seekableTimeRanges;
 @property (readonly, getter=isPlaybackLikelyToKeepUp) BOOL playbackLikelyToKeepUp;
@@ -144,6 +143,33 @@ typedef NS_ENUM(NSInteger, AVPlayerActionAtItemEnd) {
 - (id)addBoundaryTimeObserverForTimes:(NSArray<NSValue *> *)times queue:(nullable dispatch_queue_t)queue
                            usingBlock:(void (^)(void))block;
 - (void)removeTimeObserver:(id)observer;
+@end
+
+/* Plays items one after the other. */
+@interface AVQueuePlayer : AVPlayer
++ (instancetype)queuePlayerWithItems:(NSArray<AVPlayerItem *> *)items;
+- (instancetype)initWithItems:(NSArray<AVPlayerItem *> *)items;
+- (NSArray<AVPlayerItem *> *)items;
+- (void)advanceToNextItem;
+- (BOOL)canInsertItem:(AVPlayerItem *)item afterItem:(nullable AVPlayerItem *)afterItem;
+- (void)insertItem:(AVPlayerItem *)item afterItem:(nullable AVPlayerItem *)afterItem;
+- (void)removeItem:(AVPlayerItem *)item;
+- (void)removeAllItems;
+@end
+
+typedef NS_ENUM(NSInteger, AVPlayerLooperStatus) {
+    AVPlayerLooperStatusUnknown, AVPlayerLooperStatusReady, AVPlayerLooperStatusFailed, AVPlayerLooperStatusCancelled,
+};
+/* Plays copies of an item in turn, without an end. */
+@interface AVPlayerLooper : NSObject
++ (instancetype)playerLooperWithPlayer:(AVQueuePlayer *)player templateItem:(AVPlayerItem *)item;
++ (instancetype)playerLooperWithPlayer:(AVQueuePlayer *)player templateItem:(AVPlayerItem *)item timeRange:(CMTimeRange)range;
+- (instancetype)initWithPlayer:(AVQueuePlayer *)player templateItem:(AVPlayerItem *)item timeRange:(CMTimeRange)range;
+@property (readonly) AVPlayerLooperStatus status;
+@property (nullable, readonly) NSError *error;
+@property (readonly) NSInteger loopCount;
+@property (readonly) NSArray<AVPlayerItem *> *loopingPlayerItems;
+- (void)disableLooping;
 @end
 
 @interface AVPlayerLayer : CALayer

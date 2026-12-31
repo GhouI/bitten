@@ -125,6 +125,21 @@ module CoreImage [system] {
   export *
 }
 
+module CoreVideo [system] {
+  header "CoreVideo/CoreVideo.h"
+  export *
+}
+
+module CoreMedia [system] {
+  header "CoreMedia/CoreMedia.h"
+  export *
+}
+
+module AVFoundation [system] {
+  header "AVFoundation/AVFoundation.h"
+  export *
+}
+
 module AVFAudio [system] {
   header "AVFAudio/AVFAudio.h"
   export *

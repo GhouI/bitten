@@ -482,9 +482,11 @@ $(APPKIT): $(APPKIT_SWIFT_OBJ)
 # Apple's Swift-only libraries that use Foundation's Swift API, so they are
 # built after it (overlays/ is built before): frameworks/NAME/swift/*.swift
 # as module NAME into /usr/lib/swift/libswiftNAME.dylib, for macOS 14 like
-# Foundation. LATE_SWIFT_LIBS_NAME: what else it links.
-LATE_SWIFT := QuartzCore UniformTypeIdentifiers WebKit
+# Foundation. LATE_SWIFT_LIBS_NAME: what else it links. (AVFoundation passes on
+# AVFAudio, which the linker looks up.)
+LATE_SWIFT := QuartzCore CoreMedia UniformTypeIdentifiers WebKit AVFoundation
 LATE_SWIFT_LIBS_QuartzCore := $(QUARTZCORE)
+LATE_SWIFT_LIBS_AVFoundation = $(call objc_fw_lib,AVFoundation) $(call late_swift_lib,CoreMedia)
 LATE_SWIFT_LIBS_WebKit = $(call objc_fw_lib,WebKit) $(APPKIT)
 late_swift_lib = $(FW_ROOT)/usr/lib/swift/libswift$(1).dylib
 LATE_SWIFT_DYLIBS := $(if $(HAVE_SWIFT),$(foreach l,$(LATE_SWIFT),$(call late_swift_lib,$(l))))
@@ -496,7 +498,7 @@ $(call late_swift_lib,$(1)): $(wildcard frameworks/$(1)/swift/*.swift) $(LATE_SW
 	    -emit-module -emit-module-path $(SWIFT_MODDIR)/$(1).swiftmodule \
 	    -c -o $(BUILD)/overlays/$(1).o $(wildcard frameworks/$(1)/swift/*.swift)
 	@touch $(BUILD)/overlays/$(1).o
-	$(call macho_dylib,$(FOUNDATION_MACOS),/usr/lib/swift/libswift$(1).dylib) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION) $(LATE_SWIFT_LIBS_$(1)) -o $$@ $(BUILD)/overlays/$(1).o
+	$(call macho_dylib,$(FOUNDATION_MACOS),/usr/lib/swift/libswift$(1).dylib) -syslibroot $(FW_ROOT) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(FOUNDATION) $(LATE_SWIFT_LIBS_$(1)) -o $$@ $(BUILD)/overlays/$(1).o
 endef
 $(foreach l,$(LATE_SWIFT),$(eval $(call late_swift,$(l))))
 
@@ -617,7 +619,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 # dylibs (errno into _errno, the signal constants into _signal, both in
 # macOS 14) are hidden from older targets by $ld$hide directives.
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
-                  controlstyles coregraphics darwin extensions formatstyle formatters geometry gestures listformatter lists \
+                  controlstyles coregraphics darwin extensions formatstyle formatters geometry gestures listformatter lists mediatimes \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
                   openurl quicklook regressions scenes scrollbars shapestyles storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg tables textstyles toolbars uttype \
                   xexistential xml
@@ -661,6 +663,7 @@ SWLIB_LIBS_quicklook = $(SWLIB_SWIFTUI) $(call objc_fw_lib,QuickLookUI) $(call s
 SWLIB_LIBS_swiftuiactions = $(SWLIB_SWIFTUI) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_lists = $(SWLIB_LIBS_swiftuiactions)
 SWLIB_LIBS_gestures = $(SWLIB_LIBS_swiftuiactions)
+SWLIB_LIBS_mediatimes = $(FOUNDATION) $(FOUNDATION_COMBINE) $(call objc_fw_lib,AVFoundation) $(call late_swift_lib,CoreMedia) $(call late_swift_lib,AVFoundation) $(LIBCONCURRENCY)
 SWLIB_LIBS_extensions = $(SWLIB_LIBS_swiftuiactions) $(foreach f,ExtensionFoundation ExtensionKit AppIntents,$(call swift_fw_lib,$(f)))
 SWLIB_LIBS_controlstyles = $(SWLIB_LIBS_swiftuiactions)
 SWLIB_LIBS_tables = $(SWLIB_LIBS_swiftuiactions)
@@ -676,7 +679,7 @@ $(BUILD)/tests/swiftlib/%: tests/swiftlib/%.swift tests/swiftlib/%.c $(LIBSWIFTC
 	    -wmo $(SWIFT_FLAGS) -c -o $@.swift.o $<
 	$(MACHO_CC) -target x86_64-apple-macos11 -O1 -ffreestanding -fno-builtin -fblocks -nostdinc \
 	    -Itests/include -fno-stack-protector -c -o $@.o tests/swiftlib/$*.c
-	$(call macho_program,$(call swlib_macos,$*)) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(call swlib_libs,$*) -o $@ $@.o $@.swift.o
+	$(call macho_program,$(call swlib_macos,$*)) -syslibroot $(FW_ROOT) $(LIBSWIFTCORE) $(OVERLAY_LIBS) $(call swlib_libs,$*) -o $@ $@.o $@.swift.o
 
 TEST_ALL := $(TEST_FWBINS) $(TEST_BINS) $(TEST_CXXBINS) $(TEST_OBJCBINS) $(TEST_GOBINS) $(TEST_SWIFTBINS) $(TEST_SWLIBBINS)
 test-bins: $(TEST_ALL)

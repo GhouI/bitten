@@ -2,6 +2,7 @@
  * renderer, by the time of the player's synchronizer. An item that cannot be
  * read reaches the failed state, and the player's clock never moves. */
 #import "AVHost.h"
+#include <math.h>
 
 @implementation NSValue (AVFoundation)
 + (NSValue *)valueWithCMTime:(CMTime)time { return [self valueWithBytes:&time objCType:@encode(CMTime)]; }
@@ -20,6 +21,7 @@
 
 @interface AVPlayer ()
 - (void)_bn_known:(AVPlayerItem *)item;
+- (void)_bn_timesChanged:(AVPlayerItem *)item;
 - (CMTimebaseRef)_bn_timebase;
 @end
 @interface AVPlayerItemTrack ()
@@ -45,7 +47,9 @@
     NSMutableArray<AVPlayerItemOutput *> *_outputs;
     __weak AVPlayer *_player;
     BOOL _attached;
+    CMTime _forwardEnd;
 }
+@synthesize reversePlaybackEndTime = _reversePlaybackEndTime, _bn_start = _start;
 + (instancetype)playerItemWithURL:(NSURL *)URL { return [[self alloc] initWithURL:URL]; }
 + (instancetype)playerItemWithAsset:(AVAsset *)asset { return [[self alloc] initWithAsset:asset]; }
 + (instancetype)playerItemWithAsset:(AVAsset *)asset automaticallyLoadedAssetKeys:(NSArray *)keys {
@@ -58,10 +62,27 @@
         _asset = asset;
         _tracks = @[];
         _outputs = [NSMutableArray array];
+        _forwardEnd = _reversePlaybackEndTime = kCMTimeInvalid;
+        _start = kCMTimeZero;
     }
     return self;
 }
-- (id)copyWithZone:(NSZone *)zone { return [[AVPlayerItem alloc] initWithAsset:_asset]; }
+- (id)copyWithZone:(NSZone *)zone {
+    AVPlayerItem *copy = [[AVPlayerItem alloc] initWithAsset:_asset];
+    copy.forwardPlaybackEndTime = _forwardEnd;
+    copy.reversePlaybackEndTime = _reversePlaybackEndTime;
+    return copy;
+}
+- (CMTime)forwardPlaybackEndTime { return _forwardEnd; }
+- (void)setForwardPlaybackEndTime:(CMTime)time {
+    _forwardEnd = time;
+    [self._bn_current _bn_timesChanged:self];
+}
+/* Where playing it is over. */
+- (CMTime)_bn_end {
+    CMTime whole = self.duration;
+    return CMTIME_IS_NUMERIC(_forwardEnd) && CMTimeCompare(_forwardEnd, whole) < 0 ? _forwardEnd : whole;
+}
 /* An item is prepared once a player has it, and what it finds is told later. */
 - (void)_bn_attach:(AVPlayer *)player {
     _player = player;
@@ -140,7 +161,7 @@
     float _rate;
     id _end;
 }
-@synthesize volume = _volume, muted = _muted;
+@synthesize volume = _volume, muted = _muted, actionAtItemEnd = _actionAtItemEnd;
 + (instancetype)playerWithURL:(NSURL *)URL { return [[self alloc] initWithURL:URL]; }
 + (instancetype)playerWithPlayerItem:(AVPlayerItem *)item { return [[self alloc] initWithPlayerItem:item]; }
 - (instancetype)init {
@@ -178,7 +199,7 @@
         [_renderer flush];
         if (_end) [_synchronizer removeTimeObserver:_end];
         _end = nil;
-        [_synchronizer setRate:0 time:kCMTimeZero];
+        [_synchronizer setRate:0 time:item ? item._bn_start : kCMTimeZero];
         _item = item;
     }
     [self didChangeValueForKey:@"currentItem"];
@@ -193,23 +214,41 @@
         __weak AVPlayer *player = self;
         __weak AVPlayerItem *one = item;
         if (!failed)
-            _end = [_synchronizer addBoundaryTimeObserverForTimes:@[ [NSValue valueWithCMTime:item.duration] ] queue:NULL
+            _end = [_synchronizer addBoundaryTimeObserverForTimes:@[ [NSValue valueWithCMTime:item._bn_end] ] queue:NULL
                                                        usingBlock:^{ [player _bn_ended:one]; }];
     }
     if (_rate) self.rate = failed ? 0 : _rate;
 }
+/* The item ends elsewhere from now on. */
+- (void)_bn_timesChanged:(AVPlayerItem *)item {
+    @synchronized(self) {
+        if (item != _item || !_end) return;
+        [_synchronizer removeTimeObserver:_end];
+        _end = nil;
+    }
+    [self _bn_known:item];
+}
 - (void)_bn_ended:(AVPlayerItem *)item {
-    if (!item || item != self.currentItem || CMTimeCompare(_synchronizer.currentTime, item.duration) < 0) return;
+    if (!item || item != self.currentItem || CMTimeCompare(_synchronizer.currentTime, item._bn_end) < 0) return;
     if (_rate && _renderer && !_renderer._bn_isPlayedOut) { /* the output takes its sound in pieces */
         __weak AVPlayer *player = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [player _bn_ended:item]; });
         return;
     }
-    if (_actionAtItemEnd != AVPlayerActionAtItemEndNone) {
+    BOOL advances = _actionAtItemEnd == AVPlayerActionAtItemEndAdvance;
+    if (_actionAtItemEnd == AVPlayerActionAtItemEndPause) {
         self.rate = 0;
-        [_synchronizer setRate:0 time:item.duration];
+        [_synchronizer setRate:0 time:item._bn_end];
     }
     [NSNotificationCenter.defaultCenter postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
+    if (advances && item == self.currentItem) [self _bn_advance];
+}
+- (void)_bn_advance {}
+- (AVPlayerActionAtItemEnd)actionAtItemEnd { return _actionAtItemEnd; }
+- (void)setActionAtItemEnd:(AVPlayerActionAtItemEnd)action {
+    if (action == AVPlayerActionAtItemEndAdvance && ![self isKindOfClass:AVQueuePlayer.class])
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVPlayer setActionAtItemEnd:] only a queue player can advance"];
+    _actionAtItemEnd = action;
 }
 /* The rest of the item cannot be decoded. */
 - (void)_bn_broke:(AVPlayerItem *)item {
@@ -231,7 +270,7 @@
     [_renderer stopRequestingMediaData];
     [_renderer flush];
     NSUInteger turn = ++_turn;
-    BNSoundReader *reader = [[BNSoundReader alloc] initWithFile:sound stored:NO from:(int64_t)(CMTimeGetSeconds(time) * sound.format.mSampleRate) to:sound.frames];
+    BNSoundReader *reader = [[BNSoundReader alloc] initWithFile:sound stored:NO from:(int64_t)(CMTimeGetSeconds(time) * sound.format.mSampleRate) to:MIN(sound.frames, (int64_t)llround(CMTimeGetSeconds(_item._bn_end) * sound.format.mSampleRate))];
     __weak AVPlayer *weak = self;
     __weak AVPlayerItem *item = _item;
     [_renderer requestMediaDataWhenReadyOnQueue:_feeding usingBlock:^{
@@ -273,7 +312,7 @@
     @synchronized(self) {
         BOOL ready = _item.status == AVPlayerItemStatusReadyToPlay;
         if (!_item || _item.status == AVPlayerItemStatusFailed || rate < 0) rate = 0; /* nothing plays backwards */
-        if (ready && CMTimeCompare(self.currentTime, _item.duration) >= 0) rate = 0;
+        if (ready && CMTimeCompare(self.currentTime, _item._bn_end) >= 0) rate = 0;
         _rate = rate;
         if (ready && rate && !CMTimebaseGetRate(_synchronizer.timebase)) [self _bn_playFrom:self.currentTime];
         else if (ready || !rate) [_synchronizer setRate:rate];
@@ -295,8 +334,8 @@
     @synchronized(self) {
         if (!_item || _item.status == AVPlayerItemStatusFailed) return kCMTimeZero;
         CMTime time = _synchronizer.currentTime;
-        BOOL over = _item.status == AVPlayerItemStatusReadyToPlay && CMTimeCompare(time, _item.duration) > 0;
-        return over ? _item.duration : time;
+        BOOL over = _item.status == AVPlayerItemStatusReadyToPlay && CMTimeCompare(time, _item._bn_end) > 0;
+        return over ? _item._bn_end : time;
     }
 }
 - (void)seekToTime:(CMTime)time { [self seekToTime:time completionHandler:nil]; }
@@ -308,8 +347,8 @@
         if (item && item.status != AVPlayerItemStatusFailed && CMTIME_IS_VALID(time)) {
             can = YES;
             if (CMTimeCompare(time, kCMTimeZero) < 0) time = kCMTimeZero;
-            if (item.status == AVPlayerItemStatusReadyToPlay && CMTimeCompare(time, item.duration) >= 0) {
-                time = item.duration;
+            if (item.status == AVPlayerItemStatusReadyToPlay && CMTimeCompare(time, item._bn_end) >= 0) {
+                time = item._bn_end;
                 ended = _rate > 0;
             }
             if (_rate && !ended && item.status == AVPlayerItemStatusReadyToPlay) [self _bn_playFrom:time];

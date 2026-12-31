@@ -12,6 +12,7 @@
 #define CF_BRIDGED_MUTABLE(T)
 #endif
 #define CF_RETURNS_RETAINED __attribute__((cf_returns_retained))
+#define CF_RETURNS_NOT_RETAINED __attribute__((cf_returns_not_retained))
 
 typedef unsigned char Boolean;
 typedef long CFIndex;

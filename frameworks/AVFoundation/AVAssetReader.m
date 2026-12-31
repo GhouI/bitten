@@ -12,6 +12,14 @@
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
 - (int32_t)trackID { return 1; }
+/* A track is there once its asset has been read, so everything is known. */
+- (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)error {
+    if (error) *error = nil;
+    return AVKeyValueStatusLoaded;
+}
+- (void)loadValuesAsynchronouslyForKeys:(NSArray<NSString *> *)keys completionHandler:(void (^)(void))handler {
+    if (handler) dispatch_async(dispatch_get_global_queue(0, 0), handler);
+}
 - (NSString *)mediaType { return AVMediaTypeAudio; }
 - (NSArray *)formatDescriptions { return @[ (__bridge id)__bn_sound.formatDescription ]; }
 - (BOOL)isPlayable { return YES; }

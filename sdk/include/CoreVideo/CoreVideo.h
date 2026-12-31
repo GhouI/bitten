@@ -4,9 +4,10 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 
+typedef uint32_t OSType;
 typedef int32_t CVReturn;
 typedef uint32_t CVAttachmentMode;
-typedef struct __CVBuffer *CVBufferRef;
+typedef struct CF_BRIDGED(id) __CVBuffer *CVBufferRef;
 typedef CVBufferRef CVImageBufferRef;
 typedef CVBufferRef CVPixelBufferRef;
 enum { kCVReturnSuccess = 0, kCVAttachmentMode_ShouldNotPropagate = 0, kCVAttachmentMode_ShouldPropagate = 1 };
