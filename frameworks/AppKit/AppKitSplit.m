@@ -10,6 +10,7 @@
  * it rearranges them, and the layout pass solves again for what is inside
  * them (bn_layout_note_rearranged). */
 #import "AppKitLayoutPrivate.h"
+#import "AppKitNibCoder.h"
 #import <AppKit/AppKitSplit.h>
 #include <math.h>
 #include <objc/runtime.h>
@@ -65,6 +66,17 @@ extern void bn_layout_note_rearranged(void);
         _expanded = [NSMapTable weakToStrongObjectsMapTable];
         _contents = [NSMapTable weakToStrongObjectsMapTable];
         _drag = -1;
+    }
+    return self;
+}
+- (instancetype)initWithCoder:(NSCoder *)c {
+    if (!(self = [super initWithCoder:c])) return nil;
+    self.vertical = [c decodeBoolForKey:@"NSIsVertical"];
+    if ([c containsValueForKey:@"NSDividerStyle"]) self.dividerStyle = [c decodeIntegerForKey:@"NSDividerStyle"];
+    NSString *name = [c decodeObjectForKey:@"NSAutosaveName"];
+    if ([name isKindOfClass:[NSString class]] && name.length) {
+        _autosaveName = [name copy];
+        [self _bn_setNeedsFit];
     }
     return self;
 }
@@ -337,7 +349,7 @@ extern void bn_layout_note_rearranged(void);
     _needsFit = NO;
     CGFloat len = [self _bn_length];
     if (len <= 0 || !self.arrangedSubviews.count) return;
-    if (!_restored && _autosaveName) [self _bn_restore];
+    [self _bn_restoreIfNeeded];
     NSMutableArray<NSNumber *> *sizes = [self _bn_sizes];
     [self _bn_raise:sizes];
     CGFloat total = [self _bn_dividersTotal];
@@ -348,6 +360,7 @@ extern void bn_layout_note_rearranged(void);
 
 - (void)adjustSubviews {
     _needsFit = NO;
+    [self _bn_restoreIfNeeded];
     CGFloat len = [self _bn_length];
     NSMutableArray<NSNumber *> *sizes = [self _bn_sizes];
     CGFloat sum = 0;
@@ -365,6 +378,7 @@ extern void bn_layout_note_rearranged(void);
 }
 
 - (void)resizeSubviewsWithOldSize:(NSSize)old {
+    [self _bn_restoreIfNeeded];
     id<NSSplitViewDelegate> d = _delegate;
     [[NSNotificationCenter defaultCenter] postNotificationName:NSSplitViewWillResizeSubviewsNotification object:self];
     if ([d respondsToSelector:@selector(splitView:resizeSubviewsWithOldSize:)])
@@ -624,7 +638,7 @@ static NSPoint local_point(NSView *v, NSPoint p) {
 }
 - (NSString *)_bn_key { return [@"NSSplitView Subview Frames " stringByAppendingString:_autosaveName]; }
 - (void)_bn_save {
-    if (!_autosaveName.length) return;
+    if (!_restored || !_autosaveName.length) return;
     NSMutableArray *out = [NSMutableArray array];
     for (NSView *v in self.arrangedSubviews) {
         NSRect f = v.frame;
@@ -634,10 +648,12 @@ static NSPoint local_point(NSView *v, NSPoint p) {
     }
     [[NSUserDefaults standardUserDefaults] setObject:out forKey:[self _bn_key]];
 }
-- (void)_bn_restore {
+- (void)_bn_restoreIfNeeded {
+    if (_restored || !_autosaveName.length || [self _bn_length] <= 0) return;
+    NSArray<NSView *> *panes = self.arrangedSubviews;
+    if (!panes.count) return;
     _restored = YES;
     NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:[self _bn_key]];
-    NSArray<NSView *> *panes = self.arrangedSubviews;
     if (saved.count != panes.count) return;
     for (NSUInteger i = 0; i < panes.count; i++) {
         NSArray *parts = [saved[i] componentsSeparatedByString:@", "];
