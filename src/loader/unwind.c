@@ -527,9 +527,13 @@ static void register_image(const void *header) {
     size_t info_size = 0, eh_size = 0;
     const uint8_t *info = dx_image_section(img, "__unwind_info", &info_size);
     const uint8_t *eh = dx_image_section(img, "__eh_frame", &eh_size);
-    if (img->starts_size) {
-        t.starts = dx_ldr_img_off((struct dx_image *)img, img->starts_off);
-        if (t.starts) t.starts_end = t.starts + img->starts_size;
+    for (int i = 0; i < img->nsegs; i++) { /* the list, as far as its segment goes: a damaged file may say more */
+        const struct seg *s = &img->segs[i];
+        if (img->starts_off < s->fileoff || img->starts_off - s->fileoff >= s->filesize) continue;
+        uint64_t left = s->filesize - (img->starts_off - s->fileoff);
+        t.starts = (const uint8_t *)(img->slide + s->vmaddr + (img->starts_off - s->fileoff));
+        t.starts_end = t.starts + (img->starts_size < left ? img->starts_size : left);
+        break;
     }
     if (eh && eh_size) t.fdes = read_eh_frame(eh, eh_size, &t.n_fdes);
     if (info && info_size >= sizeof(struct unwind_header)) convert_unwind_info(&t, info);
