@@ -168,6 +168,35 @@ int main(void) {
                 CHECK(dim ? px[5][5][0] > 60 && px[5][5][0] < 200 : px[5][5][0] < 10);
             }
         }
+        [tile setButtonType:NSButtonTypeSwitch];
+        CHECK(!tileCell.imageDimsWhenDisabled);
+        [tile setButtonType:NSButtonTypeMomentaryChange];
+        CHECK(tileCell.imageDimsWhenDisabled);
+        tile.enabled = YES;
+        tile.alternateImage = [NSImage imageWithSize:mark.size flipped:YES drawingHandler:^BOOL(NSRect r) {
+            [NSColor.redColor setFill];
+            NSRectFill(r);
+            return YES;
+        }];
+        for (int pressed = 0; pressed < 2; pressed++) {
+            tile.highlighted = pressed;
+            draw_view(tile);
+            CHECK(blue(5, 5) == !pressed);
+            drawn_in(tile, ^{ [tileCell drawWithFrame:tile.bounds inView:tile]; });
+            CHECK(blue(5, 5) == !pressed);
+        }
+        NSButton *label = [NSButton buttonWithTitle:@"Text" target:nil action:NULL];
+        label.frame = whole;
+        label.bordered = NO;
+        label.enabled = NO;
+        NSButtonCell *labelCell = label.cell;
+        for (int dim = 0; dim < 2; dim++) {
+            labelCell.imageDimsWhenDisabled = dim;
+            draw_view(label);
+            CHECK((dark(0, 0, W, H) == 0) == dim);
+            drawn_in(label, ^{ [labelCell drawWithFrame:whole inView:label]; });
+            CHECK((dark(0, 0, W, H) == 0) == dim);
+        }
         for (int cells = 0; cells < 2; cells++) {
             NSButton *b = [[NSButton alloc] initWithFrame:whole];
             if (cells) b.cell = [[Painter alloc] initTextCell:@""];

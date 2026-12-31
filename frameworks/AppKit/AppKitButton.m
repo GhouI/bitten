@@ -186,7 +186,12 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
 - (void)setImageHugsTitle:(BOOL)b {}
 - (NSBezelStyle)bezelStyle { return _bezelStyle; }
 - (void)setBezelStyle:(NSBezelStyle)s { _bezelStyle = s; self.needsDisplay = YES; }
-- (void)setButtonType:(NSButtonType)t { _type = t; self.needsDisplay = YES; }
+- (void)setButtonType:(NSButtonType)t {
+    _type = t;
+    NSButtonCell *cell = [self _bn_existingCell];
+    if ([cell isKindOfClass:[NSButtonCell class]]) cell.imageDimsWhenDisabled = !self._bn_isCheck;
+    self.needsDisplay = YES;
+}
 - (NSControlStateValue)state { return _state; }
 - (void)setState:(NSControlStateValue)s {
     _state = s;
@@ -309,7 +314,7 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
     BOOL on = _state == NSControlStateValueOn, pressed = self.isHighlighted;
     NSButtonCell *cell = [self _bn_existingCell];
     BOOL dim = !self.isEnabled && (![cell isKindOfClass:[NSButtonCell class]] || cell.imageDimsWhenDisabled);
-    NSColor *fg = dim ? NSColor.disabledControlTextColor : (_tint ?: NSColor.controlTextColor);
+    NSColor *fg = (dim || (!self.isEnabled && self._bn_isCheck)) ? NSColor.disabledControlTextColor : (_tint ?: NSColor.controlTextColor);
     NSRect content = b;
     if (self._bn_isCheck) {
         BOOL mixed = _state == NSControlStateValueMixed;
