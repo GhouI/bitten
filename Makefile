@@ -538,6 +538,9 @@ FRAMEWORKS    += $(SWIFT_FW_LIBS)
 # pattern rule cannot express.
 SWIFT_FW_DEPS_SwiftUI := Combine Symbols
 SWIFT_FW_DEPS_Charts := Combine SwiftUI
+SWIFT_FW_DEPS__QuickLook_SwiftUI := Combine SwiftUI
+SWIFT_FW_EXTRA__QuickLook_SwiftUI = $(call objc_fw_lib,QuickLookUI)
+SWIFT_FW_MACOS__QuickLook_SwiftUI := 14.0
 # fileImporter takes UTTypes.
 SWIFT_FW_EXTRA_SwiftUI = $(call late_swift_lib,UniformTypeIdentifiers)
 # A framework can name a later deployment target, like the tests below:
@@ -606,7 +609,7 @@ LIBCONCURRENCY := $(FW_ROOT)/usr/lib/swift/libswift_Concurrency.dylib
 SWLIB_MACOS_14 := visionkit appintents appkititems attrbehaviour attributed calendar charts \
                   coregraphics darwin formatstyle formatters geometry listformatter \
                   livetext localized locbehaviour network obsbehaviour packs photosui \
-                  regressions scenes scrollbars storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg uttype \
+                  quicklook regressions scenes scrollbars storekit swiftui swiftuiactions swiftuigaps swiftuimore swiftuireg uttype \
                   xexistential xml
 SWLIB_MACOS_15 := conc2behaviour conc3behaviour fnd2behaviour langbehaviour std2behaviour std3behaviour
 swlib_macos = $(or $(if $(filter $(1),$(SWLIB_MACOS_14)),14.0),$(if $(filter $(1),$(SWLIB_MACOS_15)),15.0),11.0)
@@ -640,6 +643,7 @@ SWLIB_LIBS_swiftuigaps := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuimore := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_swiftuireg := $(SWLIB_SWIFTUI)
 SWLIB_LIBS_scenes := $(SWLIB_SWIFTUI)
+SWLIB_LIBS_quicklook = $(SWLIB_SWIFTUI) $(call objc_fw_lib,QuickLookUI) $(call swift_fw_lib,_QuickLook_SwiftUI)
 SWLIB_LIBS_swiftuiactions = $(SWLIB_SWIFTUI) $(call late_swift_lib,UniformTypeIdentifiers)
 SWLIB_LIBS_visionkit := $(FOUNDATION) $(APPKIT) $(call swift_fw_lib,VisionKit) $(LIBCONCURRENCY)
 SWLIB_LIBS_uttype := $(FOUNDATION) $(call late_swift_lib,UniformTypeIdentifiers)
