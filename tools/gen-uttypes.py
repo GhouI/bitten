@@ -6,10 +6,14 @@ import sys
 
 src = open(sys.argv[1], encoding="utf-8").read()
 UPPER = {"url", "rtf", "html", "xml", "json", "yaml", "exe", "png", "jpeg", "tiff", "gif", "heic", "bmp", "ico", "icns",
-         "svg", "pdf", "mp3", "wav", "zip", "gzip", "utf", "mp", "mpeg", "osa"}
+         "svg", "pdf", "mp3", "wav", "zip", "gzip", "utf", "mp", "mpeg", "osa", "aiff", "css", "php", "rtfd", "heif", "heics", "exr",
+         "dng", "jpegxl", "usd", "usdz", "ar", "avi", "midi", "xpc", "bz", "pkcs", "epub", "ahap"}
+SPECIAL = {"threeDContent": "UTType3DContent", "m3uPlaylist": "UTTypeM3UPlaylist", "webP": "UTTypeWebP"}
 
 
 def constant(name):
+    if name in SPECIAL:
+        return SPECIAL[name]
     m = re.match(r"[a-z]+", name)
     word = m.group(0)
     head = word.upper() if word in UPPER else word[0].upper() + word[1:]

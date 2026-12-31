@@ -22,6 +22,14 @@ import UniformTypeIdentifiers
   if UTType.png.tags[.filenameExtension] != ["png"] { bad |= 0x2000 }
   let mine = UTType(exportedAs: "com.example.thing", conformingTo: .json)
   if !mine.conforms(to: .text) || UTType("com.example.thing") == nil { bad |= 0x4000 }
+  // the rest of the documented types
+  if !UTType.heic.conforms(to: .heif) || !UTType.heics.conforms(to: .image) || UTType(filenameExtension: "heif") != .heif { bad |= 0x8000 }
+  if !UTType.commaSeparatedText.conforms(to: .delimitedText) || !UTType.mpeg4Audio.conforms(to: .audio) { bad |= 0x10000 }
+  if UTType(filenameExtension: "m4a")?.conforms(to: .mpeg4Audio) != true || UTType(mimeType: "image/jxl") != .jpegxl { bad |= 0x20000 }
+  if UTType(filenameExtension: "prefpane", conformingTo: .bundle) != .systemPreferencesPane { bad |= 0x40000 }
+  if UTType(tag: "PDF", tagClass: .filenameExtension, conformingTo: nil) != .pdf { bad |= 0x80000 }
+  if UTType(tag: "text/css", tagClass: .mimeType, conformingTo: .text) != .css { bad |= 0x100000 }
+  if UTType(tag: "x", tagClass: UTTagClass(rawValue: "com.example.tag"), conformingTo: nil) != nil { bad |= 0x200000 }
   return bad
 }
 
