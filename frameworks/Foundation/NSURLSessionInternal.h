@@ -72,6 +72,7 @@ typedef void (^BNDownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
     NSProgress *_progress;
     NSString *_taskDescription;
     NSDate *_earliestBeginDate;
+    BOOL _awaitingDate; /* started, but not before _earliestBeginDate */
     int64_t _clientSend, _clientReceive, _sent, _received, _expectedSend, _expectedReceive;
     NSURLSessionTaskState _state;
     NSError *_error;

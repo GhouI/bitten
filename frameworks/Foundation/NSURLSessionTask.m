@@ -171,20 +171,30 @@ static NSUInteger nextTaskID = 1;
 - (void)setPrefersIncrementalDelivery:(BOOL)b { _incremental = b; }
 
 - (void)resume {
+    double delay;
     @synchronized(self) {
         if (_state != NSURLSessionTaskStateSuspended) return;
         _state = NSURLSessionTaskStateRunning;
         if (_started) return;
         _started = YES;
         _sessionWhileRunning = _session;
+        delay = _earliestBeginDate ? _earliestBeginDate.timeIntervalSinceNow : 0;
+        _awaitingDate = delay > 0;
     }
-    NSDate *begin = _earliestBeginDate;
-    double delay = begin ? begin.timeIntervalSinceNow : 0;
-    dispatch_block_t go = ^{ [self _bn_run]; };
-    if (delay > 0)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_global_queue(0, 0), go);
-    else
-        dispatch_async(dispatch_get_global_queue(0, 0), go);
+    if (delay > 0) {
+        __weak NSURLSessionTask *waiting = self; /* its session keeps it; once cancelled, nothing need */
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_global_queue(0, 0),
+                       ^{ [waiting _bn_dateCame]; });
+    } else {
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{ [self _bn_run]; });
+    }
+}
+- (void)_bn_dateCame {
+    @synchronized(self) {
+        if (!_awaitingDate) return; /* cancelled */
+        _awaitingDate = NO;
+    }
+    [self _bn_run];
 }
 /* Suspending pauses nothing already under way; it only delays a start. */
 - (void)suspend {
@@ -198,7 +208,8 @@ static NSUInteger nextTaskID = 1;
     @synchronized(self) {
         if (_state == NSURLSessionTaskStateCompleted || _state == NSURLSessionTaskStateCanceling) return;
         _cancelled = 1;
-        notStarted = !_started;
+        notStarted = !_started || _awaitingDate;
+        _awaitingDate = NO;
         _state = NSURLSessionTaskStateCanceling;
         streamCancel = _streamCancel;
         if (notStarted) {
