@@ -82,7 +82,7 @@ NO_DEVICE_FOR(IOHIDDeviceGetValue);
 NO_DEVICE_FOR(IOHIDDeviceSetValue);
 
 /* Types no object here has. */
-enum { TYPE_DEVICE = 0x7f01, TYPE_ELEMENT, TYPE_VALUE };
+enum { TYPE_DEVICE = 0x7f01, TYPE_ELEMENT, TYPE_VALUE, TYPE_SERVICE };
 static CFTypeID d_IOHIDManagerGetTypeID(void) { return CF_CG_EVENT; }
 DX_FN(IOHIDManagerGetTypeID);
 static CFTypeID d_IOHIDDeviceGetTypeID(void) { return TYPE_DEVICE; }
@@ -99,6 +99,47 @@ static Boolean d_IOHIDRequestAccess(uint32_t kind) {
     return true;
 }
 DX_FN(IOHIDRequestAccess);
+
+/* ---- the event system: the services behind the keyboard, pointer and sensors ----
+ * A program always gets a client. The host's display server owns the keyboard
+ * and pointer, so the client has no services, and setting something for all of
+ * them says that it was not done. */
+static struct manager *d_IOHIDEventSystemClientCreateSimpleClient(const void *allocator) {
+    return cf_alloc(allocator, sizeof(struct manager), CF_CG_EVENT, &manager_ops);
+}
+DX_FN(IOHIDEventSystemClientCreateSimpleClient);
+DX_EXPORT("_IOHIDEventSystemClientCreate", d_IOHIDEventSystemClientCreateSimpleClient);
+static void *d_IOHIDEventSystemClientCopyServices(struct manager *client) {
+    void *(*create)(const void *, const void **, CFIndex, const void *) = dx_registry_lookup("_CFArrayCreate");
+    return client && create ? create(NULL, NULL, 0, dx_registry_lookup("_kCFTypeArrayCallBacks")) : NULL;
+}
+DX_FN(IOHIDEventSystemClientCopyServices);
+DX_EXPORT("_IOHIDEventSystemClientGetTypeID", d_IOHIDManagerGetTypeID);
+SUCCEED(IOHIDEventSystemClientCopyProperty);
+SUCCEED(IOHIDEventSystemClientSetProperty);
+SUCCEED(IOHIDEventSystemClientCopyServiceForRegistryID);
+/* What to be told about; nothing ever happens. */
+SUCCEED(IOHIDEventSystemClientSetMatching);
+SUCCEED(IOHIDEventSystemClientSetMatchingMultiple);
+SUCCEED(IOHIDEventSystemClientRegisterDeviceMatchingBlock);
+SUCCEED(IOHIDEventSystemClientUnregisterDeviceMatchingBlock);
+SUCCEED(IOHIDEventSystemClientRegisterEventBlock);
+SUCCEED(IOHIDEventSystemClientRegisterPropertyChangedCallback);
+SUCCEED(IOHIDEventSystemClientScheduleWithDispatchQueue);
+SUCCEED(IOHIDEventSystemClientUnscheduleFromDispatchQueue);
+SUCCEED(IOHIDServiceClientCopyEvent);
+SUCCEED(IOHIDServiceClientCopyProperty);
+SUCCEED(IOHIDServiceClientSetProperty);
+SUCCEED(IOHIDServiceClientConformsTo);
+SUCCEED(IOHIDServiceClientGetRegistryID);
+SUCCEED(IOHIDServiceClientRegisterRemovalBlock);
+static CFTypeID d_IOHIDServiceClientGetTypeID(void) { return TYPE_SERVICE; }
+DX_FN(IOHIDServiceClientGetTypeID);
+SUCCEED(IOHIDEventGetType);
+SUCCEED(IOHIDEventGetSenderID);
+SUCCEED(IOHIDEventSetFloatValue);
+static double d_IOHIDEventGetFloatValue(void) { return 0; }
+DX_FN(IOHIDEventGetFloatValue);
 
 /* ---- ForceFeedback ---- */
 #define NO_FORCE_FEEDBACK(name) DX_EXPORT("_" #name, no_force_feedback)
