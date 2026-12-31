@@ -595,6 +595,11 @@ PASS(NSControlSize, controlSize, controlSize, setControlSize)
     BNThemedCell what = self._bn_themed;
     return what == BNThemedCheckBox || what == BNThemedRadio;
 }
+- (NSRect)drawingRectForBounds:(NSRect)rect {
+    if (self.isBordered && !self._bn_isCheck && ![self isKindOfClass:[NSPopUpButtonCell class]])
+        rect = bn_button_face(rect, self.bezelStyle, self.controlSize, self.controlView.isFlipped);
+    return [super drawingRectForBounds:rect];
+}
 - (NSRect)titleRectForBounds:(NSRect)rect {
     if (self._bn_isCheck) return NSMakeRect(rect.origin.x + 20, rect.origin.y, MAX(0, rect.size.width - 20), rect.size.height);
     NSRect r = [super titleRectForBounds:rect];
@@ -931,6 +936,8 @@ PASS(BOOL, usesSingleLineMode, usesSingleLineMode, setUsesSingleLineMode)
         ![cell isKindOfClass:[NSPopUpButtonCell class]]) {
         NSButton *b = (NSButton *)self;
         [b setButtonType:[cell _bn_buttonType]];
+        b.controlSize = [cell controlSize];
+        if ([cell font]) b.font = [cell font];
         b.bezelStyle = [cell bezelStyle];
         b.bordered = [cell isBordered];
         b.imagePosition = [cell imagePosition];

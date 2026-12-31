@@ -69,7 +69,7 @@ NSRect bn_button_face(NSRect bounds, NSBezelStyle style, NSControlSize size, BOO
     CGFloat height = button_height(style, size);
     if (!height) return bounds;
     NSEdgeInsets in = button_insets(style, size);
-    if (in.top + in.bottom && style != NSBezelStyleToolbar) return bn_bezel_rect(bounds, in, height, flipped);
+    if (in.left || in.right) return bn_bezel_rect(bounds, in, height, flipped);
     CGFloat room = MAX(0, bounds.size.height - height);
     bounds.origin.y += flipped ? floor(room / 2) : ceil(room / 2);
     bounds.size.height -= room;
@@ -223,7 +223,18 @@ void bn_button_layout(NSRect content, NSSize image, NSSize title, NSCellImagePos
 - (BOOL)imageHugsTitle { return YES; }
 - (void)setImageHugsTitle:(BOOL)b {}
 - (NSBezelStyle)bezelStyle { return _bezelStyle; }
-- (void)setBezelStyle:(NSBezelStyle)s { _bezelStyle = s; self.needsDisplay = YES; }
+- (void)setBezelStyle:(NSBezelStyle)s {
+    if (_bezelStyle == s) return;
+    _bezelStyle = s;
+    [self invalidateIntrinsicContentSize];
+    self.needsDisplay = YES;
+}
+- (void)setControlSize:(NSControlSize)size {
+    if (size == self.controlSize) return;
+    [super setControlSize:size];
+    [self invalidateIntrinsicContentSize];
+    self.needsDisplay = YES;
+}
 - (void)setButtonType:(NSButtonType)t { _type = t; self.needsDisplay = YES; }
 - (NSControlStateValue)state { return _state; }
 - (void)setState:(NSControlStateValue)s {

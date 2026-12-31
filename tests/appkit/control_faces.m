@@ -82,6 +82,13 @@ static void push_sizes(void) {
     b.bordered = NO;
     b.bezelStyle = NSBezelStyleToolbar;
     CHECK(NSEqualRects([cell focusRingMaskBoundsForFrame:b.bounds inView:b], b.bounds));
+    NSButtonCell *mini = [[NSButtonCell alloc] initTextCell:@"Choose"];
+    mini.controlSize = NSControlSizeMini;
+    mini.font = [NSFont systemFontOfSize:10];
+    mini.bezelStyle = NSBezelStyleToolbar;
+    b.cell = mini;
+    CHECK(b.controlSize == NSControlSizeMini && b.font.pointSize == 10);
+    CHECK(NSContainsRect([mini focusRingMaskBoundsForFrame:b.bounds inView:b], [mini titleRectForBounds:b.bounds]));
 }
 
 @interface Counter : NSObject
