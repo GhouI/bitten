@@ -205,8 +205,15 @@ static NSUInteger nextTaskID = 1;
     }
     if (streamCancel) streamCancel();
     BNProtocolRun *run;
-    @synchronized(self) { run = _protocolRun; }
+    NSCondition *asking;
+    @synchronized(self) {
+        run = _protocolRun;
+        asking = _asking;
+    }
     [run interrupt];
+    [asking lock];
+    [asking broadcast];
+    [asking unlock];
     [_progress cancel];
     if (notStarted)
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -220,6 +227,24 @@ static NSUInteger nextTaskID = 1;
     if ([_delegate respondsToSelector:sel]) return _delegate;
     id d = [_sessionWhileRunning _bn_delegate];
     return [d respondsToSelector:sel] ? d : nil;
+}
+- (BOOL)_bn_ask:(void (^)(dispatch_block_t))question {
+    NSCondition *asking = [NSCondition new];
+    __block BOOL done = NO;
+    @synchronized(self) { _asking = asking; }
+    [_sessionWhileRunning _bn_onDelegateQueue:^{
+        question(^{
+            [asking lock];
+            done = YES;
+            [asking broadcast];
+            [asking unlock];
+        });
+    }];
+    [asking lock];
+    while (!done && !_cancelled) [asking wait];
+    [asking unlock];
+    @synchronized(self) { _asking = nil; }
+    return !_cancelled;
 }
 
 /* Called on a worker thread with the outcome; delivers everything on the

@@ -78,6 +78,7 @@ typedef void (^BNDownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
     float _priority;
     BOOL _incremental, _started;
     volatile int _cancelled;
+    NSCondition *_asking; /* held by a transfer waiting for its delegate */
     BNProtocolRun *_protocolRun;
     NSURL *_uploadFile;
     NSData *_uploadData;
@@ -95,6 +96,9 @@ typedef void (^BNDownloadCompletion)(NSURL *, NSURLResponse *, NSError *);
 - (void)_bn_run;
 /* The delegate to ask: the task's own, else the session's. */
 - (id)_bn_delegateFor:(SEL)sel;
+/* Asks the delegate, on its queue, and waits until the question's block is
+ * called. NO when the task was cancelled, whether or not an answer came. */
+- (BOOL)_bn_ask:(void (^)(dispatch_block_t answered))question;
 /* The outcome, from a worker thread. */
 - (void)_bn_finishWithData:(NSData *)data location:(NSURL *)location error:(NSError *)error;
 @end
