@@ -16,6 +16,7 @@ OUTDIR:
   manifest.txt   per function: its kind, arguments and outputs, e.g.
                    function text_vertex vertex
                    arg 0 vertex_id
+                   arg 1 attribute 3 ushort2
                    arg 2 buffer 0
                    out 0 position
                    out 1 user color float4
@@ -342,6 +343,14 @@ def describe(ll, name):
             args.append('arg %s %s %s%s' % (idx, tag[4:], loc, size))
         elif tag == 'air.fragment_input':
             args.append('arg %s input %s' % (idx, fields[2].strip('!"')))
+        elif tag == 'air.vertex_input':
+            loc = tname = '0'
+            for i, f in enumerate(fields):
+                if f == '!"air.location_index"':
+                    loc = fields[i + 1].split()[-1]
+                if f == '!"air.arg_type_name"':
+                    tname = fields[i + 1].strip('!"')
+            args.append('arg %s attribute %s %s' % (idx, loc, tname))
         elif tag == 'air.stage_in':
             args.append('arg %s stage_in' % idx)
         else:

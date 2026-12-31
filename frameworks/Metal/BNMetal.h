@@ -38,13 +38,13 @@ struct bn_mtl_texture {
     int32_t format;
 };
 
-typedef enum { A_VERTEX_ID, A_INSTANCE_ID, A_BUFFER, A_TEXTURE, A_SAMPLER, A_POSITION, A_INPUT, A_OTHER } ArgKind;
+typedef enum { A_VERTEX_ID, A_INSTANCE_ID, A_BUFFER, A_TEXTURE, A_SAMPLER, A_POSITION, A_INPUT, A_ATTRIBUTE, A_OTHER } ArgKind;
 typedef struct {
     int slot;          /* the argument's position */
     ArgKind kind;
-    int index;         /* buffer/texture/sampler index */
+    int index;         /* buffer/texture/sampler/attribute index */
     uint64_t readWords;
-    char input[96];    /* fragment input name */
+    char input[96];    /* fragment input name, or the attribute's type */
 } Arg;
 typedef struct {
     int position;      /* output slot of the position, or -1 */
@@ -162,7 +162,7 @@ MTLSizeAndAlign mtl_heap_texture(MTLTextureDescriptor *d, id<MTLDevice> device);
     BOOL _fromSource;
     struct bn_pipeline _pipe;
     struct bn_vk_pipeline *_vk;
-    /* AIR's: one colour, and the fragment argument -> vertex output slot */
+    /* AIR's (which has the attributes and layouts of _pipe): one colour, and the fragment argument -> vertex output slot */
     BOOL _blend;
     MTLBlendFactor _srcRGB, _dstRGB, _srcA, _dstA;
     MTLBlendOperation _opRGB, _opA;

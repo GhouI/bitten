@@ -52,6 +52,7 @@ static const struct { uint8_t type, count, normalized; } vertex_formats[] = {
     [45] = {U8, 1, 0}, {S8, 1, 0}, {U8, 1, 1}, {S8, 1, 1}, {U16, 1, 0}, {S16, 1, 0}, {U16, 1, 1}, {S16, 1, 1}, {F16, 1, 0}, {PACKED, 3, 2}, {PACKED, 3, 3},
 };
 
+/* Four lanes: whole numbers, or floats. */
 static void fetch_attribute(uint8_t format, const uint8_t *p, uint32_t out[4]) {
     static const uint8_t sizes[] = {1, 1, 2, 2, 2, 4, 4, 4};
     if (format >= sizeof vertex_formats / sizeof vertex_formats[0] || !vertex_formats[format].count) format = 31;
@@ -91,6 +92,19 @@ static void fetch_attribute(uint8_t format, const uint8_t *p, uint32_t out[4]) {
     if (!integer) memcpy(out, f, 16);
 }
 
+/* The attribute `i` of a vertex, or false where the pipeline or the buffers have none. */
+bool bitten_metal_attribute(const struct bn_pipeline *p, int i, const void *const *buffers, uint32_t vertex, uint32_t instance,
+                            uint32_t base_instance, uint32_t out[4]) {
+    if (i < 0 || i >= BN_ATTRIBUTES || !p->attributes[i].used) return false;
+    uint32_t b = p->attributes[i].buffer, rate = p->layouts[b].rate;
+    if (!buffers[b]) return false;
+    /* MTLVertexStepFunction: 0 constant, 1 per vertex, 2 per instance */
+    uint64_t n = p->layouts[b].step == 0 ? 0 : p->layouts[b].step == 1 ? vertex : base_instance + (rate ? instance / rate : 0);
+    fetch_attribute(p->attributes[i].format, (const uint8_t *)buffers[b] + n * p->layouts[b].stride + p->attributes[i].offset, out);
+    return true;
+}
+DX_EXPORT("_bitten_metal_attribute", bitten_metal_attribute);
+
 /* ---- a draw under way ---- */
 
 struct clipped { struct clipped *next; uint32_t used, room; uint8_t bytes[] __attribute__((aligned(16))); };
@@ -127,13 +141,8 @@ static void shade_vertices(void *context, uint32_t part) {
         struct bn_vertex *v = (struct bn_vertex *)(g->vertices + at * g->stride);
         struct bn_vertex_in in = {id, d->base_instance + instance, (uint32_t)(d->indices ? d->base_vertex : (int32_t)d->start), d->base_instance,
                                   (const uint32_t(*)[4])attributes};
-        for (int i = 0; i < BN_ATTRIBUTES; i++) {
-            if (!p->attributes[i].used) continue;
-            uint32_t b = p->attributes[i].buffer, rate = p->layouts[b].rate;
-            /* MTLVertexStepFunction: 0 constant, 1 per vertex, 2 per instance */
-            uint64_t n = p->layouts[b].step == 0 ? 0 : p->layouts[b].step == 1 ? id : d->base_instance + (rate ? instance / rate : 0);
-            fetch_attribute(p->attributes[i].format, (const uint8_t *)g->args->buffers[b] + n * p->layouts[b].stride + p->attributes[i].offset, attributes[i]);
-        }
+        for (int i = 0; i < BN_ATTRIBUTES; i++)
+            bitten_metal_attribute(p, i, (const void *const *)g->args->buffers, id, instance, d->base_instance, attributes[i]);
         struct bn_vertex_out out;
         memset(&out, 0, sizeof out);
         out.point_size = 1;
