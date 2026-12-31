@@ -55,6 +55,13 @@ public struct Toggle<Label: View>: View {
                               : [sized, _makeNode(v.label, inputs: inputs.named("label"))]),
     ])
     row.onTap = { _ in binding.wrappedValue.toggle() }
+    row.menuItems = { [unowned row] in
+      var e = _MenuItemEntry(title: row.menuTitle, action: { binding.wrappedValue.toggle() }, shortcut: row.environment._keyboardShortcut)
+      e.on = binding.wrappedValue
+      e.enabled = row.environment.isEnabled
+      e.systemImage = row.menuSymbol
+      return [e]
+    }
     return _ViewOutputs(row)
   }
 }

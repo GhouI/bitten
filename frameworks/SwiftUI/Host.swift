@@ -6,9 +6,12 @@ final class _AppHost {
   static let shared = _AppHost()
 
   var delegate: NSObject?
-  var windows: [NSWindow] = []
+  /// The windows open now, with the scenes they come from.
+  var windows: [_SceneWindow] = []
   let undoManager = UndoManager()
-  var registered: [String: (title: String, make: () -> NSView)] = [:]
+  /// The scenes the app declares, in order, as last evaluated.
+  var scenes: [_SceneEntry] = []
+  var extras: [String: _MenuBarExtraItem] = [:]
 
   var appName: String {
     return ProcessInfo.processInfo.processName
@@ -21,6 +24,8 @@ final class _AppHost {
   func installDelegate(_ type: (NSObject & NSApplicationDelegate).Type) {
     if delegateType == nil { delegateType = type }
   }
+  /// Set for a delegate that is observable.
+  var watchDelegate: ((NSObject, _ViewInputs) -> Void)?
   func makeDelegate() -> NSObject? {
     if delegate == nil, let type = delegateType {
       let d = type.init()
@@ -38,33 +43,108 @@ final class _AppHost {
   func start<A: App>(_ app: A) {
     let nsapp = NSApplication.shared
     _ = makeDelegate()
-    var a = app
-    let inputs = _ViewInputs(_GraphInputs(environment: EnvironmentValues(), context: appContext, path: "app"))
-    _installDynamicProperties(&a, inputs: inputs)
-    self.app = a
-    visit(a.body)
-    _installMainMenu(commands)
+    self.app = app
+    appContext.scheduleRebuild = { [weak self] in
+      Task { @MainActor in self?.scheduleRefresh() }
+    }
+    evaluate = { [unowned self] in
+      var a = app
+      let inputs = self.sceneInputs("app")
+      self.appContext.beginBuild()
+      _withObservation(inputs) {
+        if let d = self.makeDelegate() { self.watchDelegate?(d, inputs) }
+        _installDynamicProperties(&a, inputs: self.sceneInputs("app"))
+        self.visit(a.body, path: "app")
+      }
+      self.appContext.endBuild()
+    }
+    evaluateScenes()
+    let center = NotificationCenter.default
+    for name in ["NSApplicationDidBecomeActiveNotification", "NSApplicationDidResignActiveNotification",
+                 "NSApplicationDidHideNotification", "NSApplicationDidUnhideNotification",
+                 "NSWindowDidMiniaturizeNotification", "NSWindowDidDeminiaturizeNotification"] {
+      center.addObserver(forName: NSNotification.Name(name), object: nil, queue: nil) { _ in
+        MainActor.assumeIsolated { _AppHost.shared.updatePhases() }
+      }
+    }
+    launch()
     nsapp.run()
   }
 
+  /// Evaluates the App's body: its scenes, their commands and extras.
+  private var evaluate: () -> Void = {}
+  private var refreshScheduled = false
+
+  private func evaluateScenes() {
+    scenes = []
+    commands = _ResolvedCommands()
+    evaluate()
+    _installMainMenu(commands)
+    let wanted = scenes.filter { $0.extra != nil && $0.extra!.isInserted?.wrappedValue != false }
+    for (key, item) in extras where !wanted.contains(where: { $0.key == key }) {
+      item.remove()
+      extras[key] = nil
+    }
+    for e in wanted {
+      if let item = extras[e.key] { item.update(e) } else { extras[e.key] = _MenuBarExtraItem(e) }
+    }
+  }
+
+  /// State the App or a scene reads changed: they are evaluated again,
+  /// and the open windows given their new content.
+  func scheduleRefresh() {
+    if refreshScheduled { return }
+    refreshScheduled = true
+    Task { @MainActor in
+      await Task.yield()
+      self.refreshScheduled = false
+      self.evaluateScenes()
+      for w in self.windows {
+        guard let e = self.scenes.first(where: { $0.key == w.entry.key }) else { continue }
+        w.entry = e
+        if let host = w.host {
+          e.configure(host, phase: w.phase, value: w.value)
+          e.update(host)
+        }
+      }
+    }
+  }
+
+  /// What opens by itself: the scenes set to be presented, or else the
+  /// first scene the app declares.
+  private func launch() {
+    let presented = scenes.filter { $0.isWindow && $0.config.launchBehavior == .presented }
+    for e in presented { open(e, value: nil) }
+    if presented.isEmpty, let first = scenes.first, first.isWindow, first.config.launchBehavior == .automatic { open(first, value: nil) }
+  }
+
+  func sceneInputs(_ path: String) -> _ViewInputs {
+    var environment = EnvironmentValues()
+    environment.scenePhase = appPhase
+    for change in config.environment { change(&environment) }
+    return _ViewInputs(_GraphInputs(environment: environment, context: appContext, path: path))
+  }
+
   /// Walks a scene tree down to its primitive scenes.
-  func visit(_ scene: any Scene) {
+  func visit(_ scene: any Scene, path: String) {
     if let primitive = scene as? any _PrimitiveScene {
-      primitive._makeWindows(self)
+      primitive._visit(self, path: path)
       return
     }
-    _visitBody(scene)
+    _visitBody(scene, path: path)
   }
-  private func _visitBody<S: Scene>(_ scene: S) {
+  private func _visitBody<S: Scene>(_ scene: S, path: String) {
     if S.Body.self == Never.self { return }
-    visit(scene.body)
+    var s = scene
+    let path = path + "/\(S.self)"
+    _installDynamicProperties(&s, inputs: sceneInputs(path))
+    visit(s.body, path: path)
   }
 
   /// The settings scene modifiers have applied to the scenes being visited.
   var config = _SceneConfig()
   /// Commands from every scene, applied to the main menu once all are in.
   var commands = _ResolvedCommands()
-  var launchSuppressed = false
 
   /// Visits `scene` with the configuration changed by `modify`.
   func withConfig(_ modify: (inout _SceneConfig) -> Void, _ body: () -> Void) {
@@ -74,7 +154,30 @@ final class _AppHost {
     config = saved
   }
 
-  func makeWindow(title: String, view: NSView) -> NSWindow {
+  /// The most active phase of any window.
+  var appPhase = ScenePhase.background
+  func phase(of w: NSWindow) -> ScenePhase {
+    if w.isMiniaturized || !w.isVisible || NSApplication.shared.isHidden { return .background }
+    return NSApplication.shared.isActive ? .active : .inactive
+  }
+  func updatePhases() {
+    for w in windows {
+      let now = phase(of: w.window)
+      if now == w.phase { continue }
+      w.phase = now
+      if let host = w.host {
+        w.entry.configure(host, phase: now, value: w.value)
+        host._bn_invalidate("scene phase")
+      }
+    }
+    let now = windows.map { $0.phase }.max() ?? .background
+    if now != appPhase {
+      appPhase = now
+      scheduleRefresh()
+    }
+  }
+
+  func makeWindow(title: String, view: NSView, config: _SceneConfig) -> NSWindow {
     let screen = NSScreen.main?.visibleFrame ?? NSMakeRect(0, 0, 1440, 875)
     var size = config.defaultSize ?? CGSize(width: 900, height: 600)
     let fitting = (view as? _HostingViewBase)?.fittingContentSize
@@ -123,49 +226,123 @@ final class _AppHost {
     return w
   }
 
-  func openWindow<V: View>(title: String, id: String?, content: @escaping () -> V) {
-    if let id = id { registerWindow(id: id, title: title, content: content) }
-    if config.launchBehavior == .suppressed { return }
-    show(makeWindow(title: title, view: NSHostingView(rootView: content())))
-  }
-
-  func show(_ w: NSWindow) {
+  /// Opens a window of `entry`: a window group's a new one, unless one
+  /// shows `value` already; a single window's or the settings' only one.
+  func open(_ entry: _SceneEntry, value: AnyHashable?) {
+    if let have = windows.first(where: { $0.entry.key == entry.key && (entry.kind != .group || (value != nil && $0.value.value == value)) }) {
+      if have.window.isMiniaturized { have.window.deminiaturize(nil) }
+      have.window.makeKeyAndOrderFront(nil)
+      return
+    }
+    let shown = _WindowValue(value)
+    let view = entry.make()
+    if let host = view as? _HostingViewBase { entry.configure(host, phase: .active, value: shown) }
+    let w = makeWindow(title: entry.title ?? appName, view: view, config: entry.config)
+    if let id = entry.id { w.identifier = NSUserInterfaceItemIdentifier(id) }
+    let open = _SceneWindow(w, entry: entry, value: shown)
+    shown.host = open.host
+    windows.append(open)
     w.makeKeyAndOrderFront(nil)
-    windows.append(w)
     // A window that closes is let go, as SwiftUI releases the windows it
     // closes (Settings opened again gets a new one).
     let closing = ObjectIdentifier(w)
     var token: NSObjectProtocol?
     token = NotificationCenter.default.addObserver(forName: NSNotification.Name("NSWindowWillCloseNotification"), object: w, queue: nil) { _ in
       MainActor.assumeIsolated {
-        _AppHost.shared.windows.removeAll { ObjectIdentifier($0) == closing }
+        let host = _AppHost.shared
+        host.windows.removeAll { ObjectIdentifier($0.window) == closing }
         if let t = token { NotificationCenter.default.removeObserver(t) }
         token = nil
+        host.updatePhases()
+        host.closed(entry)
       }
     }
+    DispatchQueue.main.async { MainActor.assumeIsolated { _AppHost.shared.updatePhases() } }
   }
 
-  func registerWindow<V: View>(id: String, title: String, content: @escaping () -> V) {
-    let saved = config
-    registered[id] = (title, { NSHostingView(rootView: content()) })
-    configs[id] = saved
+  /// An app whose main scene is a single window quits when that closes,
+  /// unless its delegate decides about the last window itself.
+  private func closed(_ entry: _SceneEntry) {
+    guard entry.kind == .window, scenes.first?.key == entry.key, windows.isEmpty else { return }
+    let asks = NSSelectorFromString("applicationShouldTerminateAfterLastWindowClosed:")
+    if (NSApplication.shared.delegate as? NSObject)?.responds(to: asks) == true { return }
+    DispatchQueue.main.async { NSApplication.shared.terminate(nil) }
   }
-  var configs: [String: _SceneConfig] = [:]
 
-  /// `openWindow(id:)`: brings the window forward, or makes it.
-  func open(id: String) {
-    if let w = windows.first(where: { $0.identifier?.rawValue == id && $0.isVisible }) {
-      w.makeKeyAndOrderFront(nil)
-      return
-    }
-    guard let entry = registered[id] else { return }
-    let saved = config
-    config = configs[id] ?? _SceneConfig()
-    let w = makeWindow(title: entry.title, view: entry.make())
-    config = saved
-    w.identifier = NSUserInterfaceItemIdentifier(id)
-    show(w)
+  /// `openWindow(id:)`.
+  func open(id: String, value: AnyHashable? = nil) {
+    guard let e = scenes.first(where: { $0.isWindow && $0.id == id }) else { return }
+    open(e, value: value)
   }
+  /// `openWindow(value:)`.
+  func open<D: Hashable>(value: D) {
+    guard let e = scenes.first(where: { $0.valueType == ObjectIdentifier(D.self) }) else { return }
+    open(e, value: AnyHashable(value))
+  }
+  func openSettings() {
+    if let e = scenes.first(where: { $0.kind == .settings }) { open(e, value: nil) }
+  }
+}
+
+/// One of the app's scenes, with the settings its modifiers gave it.
+@MainActor
+final class _SceneEntry {
+  enum Kind { case group, window, settings, extra }
+  let kind: Kind
+  /// Where the app declares it: the same scene when evaluated again.
+  let key: String
+  let id: String?
+  let title: String?
+  let config: _SceneConfig
+  /// The type a window group presents.
+  let valueType: ObjectIdentifier?
+  let make: () -> NSView
+  /// Gives a view `make` made the scene's present content.
+  let update: (NSView) -> Void
+  var extra: _MenuBarExtraContent?
+
+  init<V: View>(_ kind: Kind, key: String, id: String? = nil, title: String?, presents: Any.Type? = nil, config: _SceneConfig,
+                content: @escaping () -> V) {
+    self.kind = kind
+    self.key = key
+    self.id = id
+    self.title = title
+    self.config = config
+    valueType = presents.map { ObjectIdentifier($0) }
+    make = { NSHostingView(rootView: content()) }
+    update = { ($0 as? NSHostingView<V>)?.rootView = content() }
+  }
+  var isWindow: Bool { return kind == .group || kind == .window }
+
+  func configure(_ host: _HostingViewBase, phase: ScenePhase, value: _WindowValue) {
+    var environment = EnvironmentValues()
+    for change in config.environment { change(&environment) }
+    environment.scenePhase = phase
+    environment._windowValue = value
+    host._environment = environment
+  }
+}
+@MainActor
+final class _SceneWindow {
+  let window: NSWindow
+  var entry: _SceneEntry
+  let value: _WindowValue
+  var phase = ScenePhase.active
+  var host: _HostingViewBase? { return window.contentView as? _HostingViewBase }
+  init(_ window: NSWindow, entry: _SceneEntry, value: _WindowValue) {
+    self.window = window
+    self.entry = entry
+    self.value = value
+  }
+}
+/// The value a window of a group presents.
+@MainActor
+final class _WindowValue {
+  weak var host: _HostingViewBase?
+  var value: AnyHashable? {
+    didSet { if value != oldValue { host?._bn_invalidate("presented value") } }
+  }
+  init(_ value: AnyHashable?) { self.value = value }
 }
 
 /// Re-renders after state changes, once per main-queue turn.

@@ -14,6 +14,11 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
     self.content = content()
     self.label = label()
   }
+  public init(selection: Binding<SelectionValue>, label: Label, @ViewBuilder content: () -> Content) {
+    self.selection = selection
+    self.content = content()
+    self.label = label
+  }
   public typealias Body = Never
   public var body: Never { return fatalError("Picker has no body") }
   nonisolated public static func _makeView(view: _GraphValue<Picker>, inputs: _ViewInputs) -> _ViewOutputs {
@@ -100,8 +105,24 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
       if inputs.environment._formGrouped { children.append(_SpacerNode(minLength: 8, environment: inputs.environment)) }
     }
     children.append(menu)
-    return _ViewOutputs(_StackNode(axis: .horizontal, alignment: .center, spacing: 6, environment: inputs.environment,
-                                   children: children))
+    let row = _StackNode(axis: .horizontal, alignment: .center, spacing: 6, environment: inputs.environment, children: children)
+    // In a menu a picker is a submenu of its options, the chosen one
+    // checked; an inline one's options are in the menu itself.
+    let label = v.label
+    row.menuItems = {
+      let now = binding.wrappedValue
+      let items = entries.map { entry -> _MenuItemEntry in
+        switch entry {
+        case .separator: return _MenuItemEntry(title: "", isSeparator: true)
+        case .header(let title): return _MenuItemEntry(title: title, enabled: false)
+        case .option(let title, let k): return _MenuItemEntry(title: title, action: { binding.wrappedValue = tags[k] }, on: tags[k] == now)
+        }
+      }
+      if inputs.environment._pickerStyle == .inline { return items }
+      let title = Label.self == EmptyView.self ? "" : _makeNode(label, inputs: inputs.named("label")).menuTitle
+      return [_MenuItemEntry(title: title, children: items)]
+    }
+    return _ViewOutputs(row)
   }
 }
 extension Picker where Label == Text {
@@ -206,7 +227,8 @@ public struct Menu<Label: View, Content: View>: View {
   public var body: Never { return fatalError("Menu has no body") }
   nonisolated public static func _makeView(view: _GraphValue<Menu>, inputs: _ViewInputs) -> _ViewOutputs {
     let v = view.value
-    let items = _menuItems(v.content)
+    let environment = inputs.environment
+    let items = _menuItems(v.content, environment: [{ $0 = environment }])
     let anchor = _WeakNode()
     // Weakly: the button is in the host's own tree.
     let host = inputs.base.context.hostView

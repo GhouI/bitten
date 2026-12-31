@@ -11,6 +11,11 @@ struct _SceneConfig {
   var resizability: WindowResizability = .automatic
   var hiddenTitleBar = false
   var launchBehavior: SceneLaunchBehavior = .automatic
+  var commandsRemoved = false
+  /// A menu bar extra opens a window, not a menu.
+  var extraShowsWindow = false
+  /// What modifiers put in the environment of the scene's content.
+  var environment: [(inout EnvironmentValues) -> Void] = []
 }
 
 /// A scene with a modifier applied: visiting it visits the content with
@@ -20,13 +25,21 @@ public struct _SceneModifierScene<Content: Scene>: Scene {
   let content: Content
   let modify: (inout _SceneConfig) -> Void
   let commands: ((inout _ResolvedCommands) -> Void)?
+  /// What the modifier does each time the scene is evaluated.
+  var visited: ((_ViewInputs) -> Void)? = nil
   public typealias Body = Never
   public var body: Never { return fatalError("no body") }
 }
 extension _SceneModifierScene: _PrimitiveScene {
-  func _makeWindows(_ host: _AppHost) {
-    commands?(&host.commands)
-    host.withConfig(modify) { host.visit(content) }
+  func _visit(_ host: _AppHost, path: String) {
+    let path = path + "/m"
+    visited?(host.sceneInputs(path))
+    if let commands = commands, !host.config.commandsRemoved {
+      _commandInputs = host.sceneInputs(path)
+      commands(&host.commands)
+      _commandInputs = nil
+    }
+    host.withConfig(modify) { host.visit(content, path: path) }
   }
 }
 
@@ -38,9 +51,29 @@ extension Scene {
     let c = content()
     return _SceneModifierScene(content: self, modify: { _ in }, commands: { c._resolve(into: &$0) })
   }
-  public func commandsRemoved() -> some Scene { return _modified { _ in } }
+  public func commandsRemoved() -> some Scene { return _modified { $0.commandsRemoved = true } }
   public func commandsReplaced<C: Commands>(@CommandsBuilder content: () -> C) -> some Scene {
-    return commands(content: content)
+    let c = content()
+    return _SceneModifierScene(content: _modified { $0.commandsRemoved = true }, modify: { _ in }, commands: { c._resolve(into: &$0) })
+  }
+  public func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some Scene {
+    return modifier(_EnvironmentKeyWritingModifier(keyPath: keyPath, value: value))
+  }
+  public func environmentObject<T: ObservableObject>(_ object: T) -> some Scene {
+    return modifier(_EnvironmentKeyWritingModifier(keyPath: T.environmentStore, value: object))
+  }
+  public func modifier<T>(_ modifier: T) -> ModifiedContent<Self, T> { return ModifiedContent(content: self, modifier: modifier) }
+  @available(macOS, deprecated: 14.0)
+  @_disfavoredOverload
+  public func onChange<V: Equatable>(of value: V, perform action: @escaping (V) -> Void) -> some Scene {
+    return modifier(_ValueActionModifier(value: value, action: action))
+  }
+  public func onChange<V: Equatable>(of value: V, initial: Bool = false, _ action: @escaping (V, V) -> Void) -> some Scene {
+    return _SceneModifierScene(content: self, modify: { _ in }, commands: nil,
+                               visited: { _valueChanged(value, key: $0.base.path + "#change2", inputs: $0, initial: initial, action) })
+  }
+  public func onChange<V: Equatable>(of value: V, initial: Bool = false, _ action: @escaping () -> Void) -> some Scene {
+    return onChange(of: value, initial: initial) { _, _ in action() }
   }
   public func defaultSize(_ size: CGSize) -> some Scene { return _modified { $0.defaultSize = size } }
   public func defaultSize(width: CGFloat, height: CGFloat) -> some Scene {
@@ -66,6 +99,42 @@ extension Scene {
   public func windowManagerRole(_ role: WindowManagerRole) -> some Scene { return _modified { _ in } }
   public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some Scene {
     return _modified { _ in }
+  }
+}
+
+/// A modifier of scenes.
+public protocol _SceneModifier {
+  @MainActor @preconcurrency func _modifyScene(_ visit: _SceneVisit)
+}
+/// The scene a modifier is applied to, while it is visited.
+@MainActor
+public struct _SceneVisit {
+  let host: _AppHost
+  let inputs: _ViewInputs
+}
+extension ModifiedContent: Scene where Content: Scene, Modifier: _SceneModifier {
+  public typealias Body = Never
+  public var body: Never { fatalError("ModifiedContent has no body") }
+}
+extension ModifiedContent: _PrimitiveScene where Content: Scene, Modifier: _SceneModifier {
+  func _visit(_ host: _AppHost, path: String) {
+    let path = path + "/m"
+    host.withConfig({ _ in }) {
+      modifier._modifyScene(_SceneVisit(host: host, inputs: host.sceneInputs(path)))
+      host.visit(content, path: path)
+    }
+  }
+}
+extension _EnvironmentKeyWritingModifier: _SceneModifier {
+  public func _modifyScene(_ visit: _SceneVisit) {
+    let keyPath = self.keyPath, value = self.value
+    visit.host.config.environment.append { $0[keyPath: keyPath] = value }
+  }
+}
+extension _ValueActionModifier: _SceneModifier {
+  public func _modifyScene(_ visit: _SceneVisit) {
+    let action = self.action
+    _valueChanged(value, key: visit.inputs.base.path + "#change", inputs: visit.inputs, initial: false) { _, new in action(new) }
   }
 }
 
@@ -159,12 +228,9 @@ extension View {
 public struct OpenWindowAction: Sendable {
   public func callAsFunction(id: String) { _AppHost.shared.open(id: id) }
   public func callAsFunction<D: Decodable & Encodable & Hashable>(id: String, value: D) {
-    _AppHost.shared.presentedValues[id] = value
-    _AppHost.shared.open(id: id)
+    _AppHost.shared.open(id: id, value: AnyHashable(value))
   }
-  public func callAsFunction<D: Decodable & Encodable & Hashable>(value: D) {
-    if let id = _AppHost.shared.presentedTypes[ObjectIdentifier(D.self)] { callAsFunction(id: id, value: value) }
-  }
+  public func callAsFunction<D: Decodable & Encodable & Hashable>(value: D) { _AppHost.shared.open(value: value) }
 }
 @MainActor @preconcurrency
 public struct DismissWindowAction: Sendable {
@@ -175,7 +241,7 @@ public struct DismissWindowAction: Sendable {
 }
 @MainActor @preconcurrency
 public struct OpenSettingsAction: Sendable {
-  public func callAsFunction() { _AppHost.shared.open(id: "settings") }
+  public func callAsFunction() { _AppHost.shared.openSettings() }
 }
 
 struct _OpenWindowKey: EnvironmentKey { static let defaultValue = OpenWindowAction() }
@@ -187,53 +253,101 @@ extension EnvironmentValues {
   public var openSettings: OpenSettingsAction { return self[_OpenSettingsKey.self] }
 }
 
-extension _AppHost {
-  /// Values handed to `openWindow(id:value:)`, by window id.
-  var presentedValues: [String: Any] {
-    get { return _presentedValues }
-    set { _presentedValues = newValue }
-  }
-}
-nonisolated(unsafe) var _presentedValues: [String: Any] = [:]
-
 /// A window group's content for a presented value.
 public struct PresentedWindowContent<Data: Decodable & Encodable & Hashable, Content: View>: View {
-  let id: String
   let content: (Binding<Data?>) -> Content
   public typealias Body = Never
   public var body: Never { fatalError("no body") }
   public static func _makeView(view: _GraphValue<PresentedWindowContent>, inputs: _ViewInputs) -> _ViewOutputs {
-    let v = view.value
-    let id = v.id
-    let binding = Binding<Data?>(get: { _presentedValues[id] as? Data }, set: { _presentedValues[id] = $0 })
-    return _ViewOutputs(_makeNode(v.content(binding), inputs: inputs.named("presented")))
+    let shown = inputs.environment._windowValue
+    let binding = Binding<Data?>(get: { MainActor.assumeIsolated { shown?.value?.base as? Data } },
+                                 set: { new in MainActor.assumeIsolated { shown?.value = new.map { AnyHashable($0) } } })
+    return _ViewOutputs(_makeNode(view.value.content(binding), inputs: inputs.named("presented")))
   }
 }
 
 extension WindowGroup {
-  public init<S: StringProtocol, D, C>(_ title: S, id: String, for type: D.Type,
-                                       @ViewBuilder content: @escaping (Binding<D?>) -> C)
+  private init<D, C>(id: String?, title: Text?, presenting: D.Type, content: @escaping (Binding<D?>) -> C)
     where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
-    self.init(String(title), id: id) { PresentedWindowContent(id: id, content: content) }
-    _AppHost.registerPresented(D.self, id: id)
+    self.init(id: id, title: title, lazyContent: { PresentedWindowContent(content: content) })
+    presents = D.self
   }
-  public init<D, C>(id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+  private init<D, C>(id: String?, title: Text?, content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
     where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
-    self.init(id: id) { PresentedWindowContent(id: id, content: content) }
-    _AppHost.registerPresented(D.self, id: id)
+    self.init(id: id, title: title, presenting: D.self) { (shown: Binding<D?>) -> C in
+      // Made once for a window opened without a value.
+      if shown.wrappedValue == nil { shown.wrappedValue = defaultValue() }
+      return content(Binding(get: { shown.wrappedValue ?? defaultValue() }, set: { shown.wrappedValue = $0 }))
+    }
   }
   public init<D, C>(for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
     where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
-    let id = String(describing: D.self)
-    self.init(id: id) { PresentedWindowContent(id: id, content: content) }
-    _AppHost.registerPresented(D.self, id: id)
+    self.init(id: nil, title: nil, presenting: D.self, content: content)
   }
-}
-
-nonisolated(unsafe) var _presentedTypes: [ObjectIdentifier: String] = [:]
-extension _AppHost {
-  var presentedTypes: [ObjectIdentifier: String] { return _presentedTypes }
-  nonisolated static func registerPresented<D>(_ type: D.Type, id: String) { _presentedTypes[ObjectIdentifier(type)] = id }
+  public init<D, C>(_ titleKey: LocalizedStringKey, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: nil, title: Text(titleKey), presenting: D.self, content: content)
+  }
+  public init<D, C>(_ title: Text, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: nil, title: title, presenting: D.self, content: content)
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, D, C>(_ title: S, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: nil, title: Text(verbatim: String(title)), presenting: D.self, content: content)
+  }
+  public init<D, C>(id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: nil, presenting: D.self, content: content)
+  }
+  public init<D, C>(_ titleKey: LocalizedStringKey, id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: Text(titleKey), presenting: D.self, content: content)
+  }
+  public init<D, C>(_ title: Text, id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: title, presenting: D.self, content: content)
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, D, C>(_ title: S, id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D?>) -> C)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: Text(verbatim: String(title)), presenting: D.self, content: content)
+  }
+  public init<D, C>(for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: nil, title: nil, content: content, defaultValue: defaultValue)
+  }
+  public init<D, C>(_ titleKey: LocalizedStringKey, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: nil, title: Text(titleKey), content: content, defaultValue: defaultValue)
+  }
+  public init<D, C>(_ title: Text, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: nil, title: title, content: content, defaultValue: defaultValue)
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, D, C>(_ title: S, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: nil, title: Text(verbatim: String(title)), content: content, defaultValue: defaultValue)
+  }
+  public init<D, C>(id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: nil, content: content, defaultValue: defaultValue)
+  }
+  public init<D, C>(_ titleKey: LocalizedStringKey, id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: Text(titleKey), content: content, defaultValue: defaultValue)
+  }
+  public init<D, C>(_ title: Text, id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: title, content: content, defaultValue: defaultValue)
+  }
+  @_disfavoredOverload
+  public init<S: StringProtocol, D, C>(_ title: S, id: String, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> C, defaultValue: @escaping () -> D)
+    where Content == PresentedWindowContent<D, C>, D: Decodable & Encodable & Hashable, C: View {
+    self.init(id: id, title: Text(verbatim: String(title)), content: content, defaultValue: defaultValue)
+  }
 }
 
 extension Window {
@@ -250,20 +364,23 @@ extension Window {
 /// Sends a menu item's action to a Swift closure.
 final class _MenuActionTarget: NSObject {
   let action: () -> Void
-  init(_ action: @escaping () -> Void) { self.action = action }
+  let enabled: Bool
+  init(enabled: Bool = true, _ action: @escaping () -> Void) {
+    self.action = action
+    self.enabled = enabled
+  }
+  @objc(validateMenuItem:) func validateMenuItem(_ item: NSMenuItem) -> Bool { return enabled }
   /// Named apart from NSObject's perform(_:) (-performSelector:), which a
   /// #selector of perform(_:) would pick.
   @objc(performMenuAction:) func performMenuAction(_ sender: Any?) { action() }
 }
-nonisolated(unsafe) var _menuTargets: [_MenuActionTarget] = []
-
 @MainActor
-private func _item(_ title: String, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command,
+private func _item(_ title: String, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, enabled: Bool = true,
                    _ action: @escaping () -> Void) -> NSMenuItem {
-  let t = _MenuActionTarget(action)
-  _menuTargets.append(t)
+  let t = _MenuActionTarget(enabled: enabled, action)
   let item = NSMenuItem(title: title, action: #selector(_MenuActionTarget.performMenuAction(_:)), keyEquivalent: key)
   item.target = t
+  item.representedObject = t   // (the item keeps it; a target is not kept)
   item.keyEquivalentModifierMask = mods
   return item
 }
@@ -277,7 +394,7 @@ private func _selectorItem(_ title: String, _ action: Selector, _ key: String = 
 }
 
 @MainActor
-private func _menuItem(_ e: _MenuItemEntry) -> NSMenuItem {
+func _menuItem(_ e: _MenuItemEntry) -> NSMenuItem {
   if e.isSeparator { return NSMenuItem.separator() }
   var key = ""
   var mods: NSEvent.ModifierFlags = .command
@@ -290,7 +407,9 @@ private func _menuItem(_ e: _MenuItemEntry) -> NSMenuItem {
     if s.modifiers.contains(.control) { mods.insert(.control) }
   }
   let action = e.action ?? {}
-  let item = _item(e.title, key, mods) { MainActor.assumeIsolated { action() } }
+  let item = _item(e.title, key, mods, enabled: e.enabled) { MainActor.assumeIsolated { action() } }
+  if e.on { item.state = 1 }
+  if let name = e.systemImage { item.image = NSImage(systemSymbolName: name, accessibilityDescription: nil) }
   if let children = e.children {
     let sub = NSMenu(title: e.title)
     for c in children { sub.addItem(_menuItem(c)) }
@@ -303,18 +422,43 @@ private func _menuItem(_ e: _MenuItemEntry) -> NSMenuItem {
 @MainActor
 func _installMainMenu(_ commands: _ResolvedCommands) {
   let app = NSApplication.shared
-  let name = _AppHost.shared.appName
+  let host = _AppHost.shared
+  let name = host.appName
+  // What the scenes themselves add: a new window of each group, and the
+  // single windows by name.
+  let groups = host.scenes.filter { $0.kind == .group && !$0.config.commandsRemoved }
+  func newWindow(_ title: String, _ key: String, _ e: _SceneEntry) -> NSMenuItem {
+    let place = e.key
+    return _item(title, key) {
+      MainActor.assumeIsolated {
+        let host = _AppHost.shared
+        if let e = host.scenes.first(where: { $0.key == place }) { host.open(e, value: nil) }
+      }
+    }
+  }
+  var new: [NSMenuItem] = []
+  if groups.count == 1 {
+    new = [newWindow(groups[0].title.map { "New \($0) Window" } ?? "New Window", "n", groups[0])]
+  } else if groups.count > 1 {
+    let item = NSMenuItem(title: "New", action: nil, keyEquivalent: "")
+    let sub = NSMenu(title: "New")
+    for (i, e) in groups.enumerated() { sub.addItem(newWindow("\(e.title ?? name) Window", i == 0 ? "n" : "", e)) }
+    item.submenu = sub
+    new = [item]
+  }
+  let singles = host.scenes.filter { $0.kind == .window && !$0.config.commandsRemoved }.map { newWindow($0.title ?? name, "", $0) }
+  let hasSettings = host.scenes.contains { $0.kind == .settings }
   struct Group { var placement: String; var items: [NSMenuItem] }
   // Each menu is a list of placement groups.
   var menus: [(title: String, groups: [Group])] = [
     (name, [Group(placement: "appInfo", items: [_selectorItem("About \(name)",
                                                               #selector(NSApplication.orderFrontStandardAboutPanel(_:)))]),
-            Group(placement: "appSettings", items: _AppHost.shared.registered["settings"] == nil ? [] :
-                    [_item("Settings…", ",") { MainActor.assumeIsolated { _AppHost.shared.open(id: "settings") } }]),
+            Group(placement: "appSettings", items: !hasSettings ? [] :
+                    [_item("Settings…", ",") { MainActor.assumeIsolated { _AppHost.shared.openSettings() } }]),
             Group(placement: "systemServices", items: []),
             Group(placement: "appVisibility", items: [_selectorItem("Hide \(name)", #selector(NSApplication.hide(_:)), "h")]),
             Group(placement: "appTermination", items: [_selectorItem("Quit \(name)", #selector(NSApplication.terminate(_:)), "q")])]),
-    ("File", [Group(placement: "newItem", items: []), Group(placement: "saveItem", items: []),
+    ("File", [Group(placement: "newItem", items: new), Group(placement: "saveItem", items: []),
               Group(placement: "importExport", items: []), Group(placement: "printItem", items: [])]),
     // The standard editing items go to the first responder (each counts
     // only when something along the responder chain takes its action).
@@ -330,7 +474,7 @@ func _installMainMenu(_ commands: _ResolvedCommands) {
     ("View", [Group(placement: "toolbar", items: []), Group(placement: "sidebar", items: [])]),
     ("Window", [Group(placement: "windowSize", items: [_selectorItem("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
                                                        _selectorItem("Zoom", #selector(NSWindow.performZoom(_:)))]),
-                Group(placement: "windowList", items: []), Group(placement: "singleWindowList", items: []),
+                Group(placement: "windowList", items: []), Group(placement: "singleWindowList", items: singles),
                 Group(placement: "windowArrangement", items: [])]),
     ("Help", [Group(placement: "help", items: [])]),
   ]

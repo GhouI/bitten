@@ -17,7 +17,12 @@ internal struct _MenuItemEntry {
   var shortcut: KeyboardShortcut?
   var children: [_MenuItemEntry]?
   var isSeparator = false
+  var enabled = true
+  var on = false
+  var systemImage: String? = nil
 }
+/// The environment and state commands being resolved read.
+@MainActor var _commandInputs: _ViewInputs?
 
 public struct _CommandsInputs {
   internal var resolved: _Box<_ResolvedCommands>
@@ -40,7 +45,19 @@ extension Commands {
     return _CommandsOutputs()
   }
   public func _resolve(into resolved: inout _ResolvedCommands) {
-    if Body.self != Never.self { body._resolve(into: &resolved) }
+    if Body.self == Never.self { return }
+    MainActor.assumeIsolated {
+      var c = self
+      if let inputs = _commandInputs {
+        let own = inputs.named(String(describing: Self.self))
+        _installDynamicProperties(&c, inputs: own)
+        _commandInputs = own
+        c.body._resolve(into: &resolved)
+        _commandInputs = inputs
+      } else {
+        c.body._resolve(into: &resolved)
+      }
+    }
   }
 }
 
@@ -113,15 +130,42 @@ public struct CommandGroupPlacement: Sendable {
   public static let help = CommandGroupPlacement(name: "help")
 }
 
+extension _ViewNode {
+  /// The text in the tree, as a menu item shows it.
+  var menuTitle: String { return (self as? _TextNode)?.string ?? children.map { $0.menuTitle }.joined() }
+  /// The first symbol in the tree.
+  var menuSymbol: String? {
+    if let image = self as? _ImageNode { return (image.provider as? _NamedImageBox)?.name }
+    for c in children { if let s = c.menuSymbol { return s } }
+    return nil
+  }
+}
+
 /// Turns a view tree of buttons, dividers and menus into menu items.
-internal func _menuItems<V: View>(_ content: V) -> [_MenuItemEntry] {
+internal func _menuItems<V: View>(_ content: V, environment changes: [(inout EnvironmentValues) -> Void] = []) -> [_MenuItemEntry] {
   let context = _RenderContext()
-  let node = _makeNode(content, inputs: _ViewInputs(_GraphInputs(environment: EnvironmentValues(), context: context, path: "")))
+  var environment = MainActor.assumeIsolated { _commandInputs?.environment } ?? EnvironmentValues()
+  for change in changes { change(&environment) }
+  let node = _makeNode(content, inputs: _ViewInputs(_GraphInputs(environment: environment, context: context, path: "")))
   var out: [_MenuItemEntry] = []
   func walk(_ n: _ViewNode) {
     if let b = n as? _ButtonNode {
-      out.append(_MenuItemEntry(title: b.title, action: b.menuEntries == nil ? b.action : nil,
-                                shortcut: b.environment._keyboardShortcut, children: b.menuEntries))
+      var e = _MenuItemEntry(title: b.title, action: b.menuEntries == nil ? b.action : nil,
+                             shortcut: b.environment._keyboardShortcut, children: b.menuEntries)
+      e.enabled = b.environment.isEnabled
+      e.systemImage = b.menuSymbol
+      out.append(e)
+      return
+    }
+    if let items = n.menuItems {
+      out.append(contentsOf: items())
+      return
+    }
+    // Text by itself is an item that can't be chosen.
+    if let t = n as? _TextNode {
+      var e = _MenuItemEntry(title: t.string, action: nil, shortcut: nil, children: nil)
+      e.enabled = false
+      out.append(e)
       return
     }
     if n is _DividerNode {

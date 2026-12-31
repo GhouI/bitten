@@ -525,6 +525,8 @@ internal class _ViewNode {
   var frame: CGRect = ._zero
   var children: [_ViewNode] = []
   var environment: EnvironmentValues
+  /// What the node is in a menu, for controls that are items there.
+  var menuItems: (() -> [_MenuItemEntry])?
   /// The view type that made this node (set only with BITTEN_SWIFTUI_TREE).
   var _debugName: String?
 

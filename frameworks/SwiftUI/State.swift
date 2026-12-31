@@ -320,6 +320,20 @@ public struct NSApplicationDelegateAdaptor<DelegateType: NSObject & NSApplicatio
     return _AppHost.shared.makeDelegate() as! DelegateType
   }
 }
+extension NSApplicationDelegateAdaptor where DelegateType: ObservableObject {
+  /// An observable delegate is in the environment of every scene, and its
+  /// changes evaluate the app again.
+  @MainActor public init(_ delegateType: DelegateType.Type = DelegateType.self) {
+    let host = _AppHost.shared
+    host.installDelegate(DelegateType.self)
+    host.watchDelegate = { d, inputs in
+      guard let object = d as? DelegateType else { return }
+      _ObservedObjectWatch.watch(object, key: "delegate", inputs: inputs)
+      host.config.environment = [{ $0[keyPath: DelegateType.environmentStore] = object }]
+    }
+  }
+  @MainActor public var projectedValue: ObservedObject<DelegateType>.Wrapper { return ObservedObject(wrappedValue: wrappedValue).projectedValue }
+}
 
 /// State whose initial value is computed on first use (`@State var model =
 /// Model()` for observable classes). Frozen with its storage first, as
