@@ -427,6 +427,11 @@ void sw_task_add_child(sw_task *parent, sw_task *child) {
     child->next_sibling = parent->first_child;
     parent->first_child = child;
     int cancelled = atomic_load(&parent->status) & SW_TS_CANCELLED;
+    /* A child runs at its parent's priority; one it asked for itself stays
+     * its base. Read here, where a raise either has already changed the
+     * parent's or will find the child linked. */
+    child->max_priority = parent->max_priority;
+    child->job.flags = (child->job.flags & ~0xff00u) | ((uint32_t)child->max_priority << 8);
     task_unlock(parent);
     if (cancelled) atomic_fetch_or(&child->status, SW_TS_CANCELLED);
 }
